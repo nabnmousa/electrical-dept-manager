@@ -1,0 +1,86 @@
+// Thin data layer over Firebase Auth + Firestore. Every screen goes through these functions.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  signOut as fbSignOut, sendPasswordResetEmail, sendEmailVerification, updateProfile,
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, query, where,
+  onSnapshot, writeBatch, serverTimestamp, Timestamp,
+} from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
+import { firebaseConfig } from './config.js';
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+let fs;
+try {
+  // Offline cache: marks taken in a workshop with weak signal sync later.
+  fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+} catch {
+  fs = initializeFirestore(app, {});
+}
+
+const ref = (path) => doc(fs, ...path.split('/'));
+const snapData = (s) => (s.exists() ? { id: s.id, ...s.data() } : null);
+const build = (coll, filters = []) => query(collection(fs, coll), ...filters.map(([f, op, v]) => where(f, op, v)));
+
+export const isMock = false;
+
+// ---------- auth ----------
+const mapUser = (u) => u && { uid: u.uid, email: (u.email || '').toLowerCase(), emailVerified: u.emailVerified, name: u.displayName || '' };
+export function onAuth(cb) { return onAuthStateChanged(auth, (u) => cb(mapUser(u))); }
+export async function signIn(email, password) { await signInWithEmailAndPassword(auth, email.trim(), password); }
+export async function signUp(email, password, name) {
+  const c = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  if (name) await updateProfile(c.user, { displayName: name });
+  await sendEmailVerification(c.user).catch(() => {});
+}
+export async function signOut() { await fbSignOut(auth); }
+export async function resetPassword(email) { await sendPasswordResetEmail(auth, email.trim()); }
+export async function resendVerification() { if (auth.currentUser) await sendEmailVerification(auth.currentUser); }
+export async function reloadUser() {
+  if (!auth.currentUser) return null;
+  await auth.currentUser.reload();
+  await auth.currentUser.getIdToken(true); // refresh email_verified claim for the rules
+  return mapUser(auth.currentUser);
+}
+
+// ---------- data ----------
+export async function get(path) { return snapData(await getDoc(ref(path))); }
+export async function list(coll, filters) {
+  const s = await getDocs(build(coll, filters));
+  return s.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
+export function watch(coll, filters, cb, onError) {
+  return onSnapshot(build(coll, filters), (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
+}
+export function watchDoc(path, cb, onError) { return onSnapshot(ref(path), (s) => cb(snapData(s)), onError); }
+export async function set(path, data, merge = false) { await setDoc(ref(path), data, { merge }); }
+export async function update(path, data) { await updateDoc(ref(path), data); }
+export async function remove(path) { await deleteDoc(ref(path)); }
+export async function add(coll, data) { return (await addDoc(collection(fs, coll), data)).id; }
+export function newId(coll) { return doc(collection(fs, coll)).id; }
+
+// ops: [{ op: 'set'|'update'|'delete', path, data, merge }]
+export async function batch(ops) {
+  for (let i = 0; i < ops.length; i += 400) {
+    const b = writeBatch(fs);
+    for (const o of ops.slice(i, i + 400)) {
+      if (o.op === 'delete') b.delete(ref(o.path));
+      else if (o.op === 'update') b.update(ref(o.path), o.data);
+      else b.set(ref(o.path), o.data, { merge: !!o.merge });
+    }
+    await b.commit();
+  }
+}
+
+export const now = () => serverTimestamp();
+export const ts = (date) => Timestamp.fromDate(date);
+export function toDate(v) {
+  if (!v) return null;
+  if (v instanceof Date) return v;
+  if (typeof v.toDate === 'function') return v.toDate();
+  if (typeof v.seconds === 'number') return new Date(v.seconds * 1000);
+  return new Date(v);
+}
