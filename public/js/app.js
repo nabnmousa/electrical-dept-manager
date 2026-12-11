@@ -1,0 +1,96 @@
+import * as db from './db.js';
+import { h, mount, toast, errMsg } from './util.js';
+import { APP_NAME } from './config.js';
+import { S, loadCore, isAdmin, isManager, myInstructorId } from './state.js';
+import { renderAuth, renderOnboarding } from './views/auth.js';
+import { renderBoard } from './views/board.js';
+import { renderToday } from './views/today.js';
+import { renderAttendance } from './views/attendance.js';
+import { renderCourses, renderCourse } from './views/courses.js';
+import { renderPeople } from './views/people.js';
+import { renderAdmin } from './views/admin.js';
+import { renderReports } from './views/reports.js';
+import { renderProfile } from './views/profile.js';
+
+const root = document.getElementById('app');
+let cleanup = null; // unsubscribe function from the current screen
+
+const ROUTES = [
+  { path: 'board', label: 'Live board', icon: '◉', show: () => true, render: renderBoard },
+  { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId(), render: renderToday },
+  { path: 'courses', label: 'Courses', icon: '▦', show: () => true, render: renderCourses },
+  { path: 'reports', label: 'Reports', icon: '▤', show: () => isManager(), render: renderReports },
+  { path: 'people', label: 'People', icon: '☺', show: () => isManager(), render: renderPeople },
+  { path: 'admin', label: 'Admin', icon: '⚙', show: () => isAdmin(), render: renderAdmin },
+  { path: 'profile', label: 'Profile', icon: '◎', show: () => true, render: renderProfile },
+];
+
+export function go(hash) { location.hash = hash; }
+
+function shell(active) {
+  const nav = h('nav', { class: 'nav' },
+    ROUTES.filter((r) => r.show()).map((r) =>
+      h('a', { href: `#/${r.path}`, class: r.path === active ? 'active' : '' }, h('span', { class: 'ni' }, r.icon), h('span', null, r.label))));
+  const main = h('main', { class: 'main' });
+  mount(root,
+    h('header', { class: 'top' },
+      h('div', { class: 'brand' }, APP_NAME),
+      h('div', { class: 'who' }, S.me.name || S.me.email, h('span', { class: 'role' }, roleLabel()))),
+    nav, main);
+  return main;
+}
+
+function roleLabel() {
+  const r = S.me.role;
+  if (r === 'admin') return 'Admin';
+  if (r === 'senior') return 'Senior instructor';
+  return 'Instructor';
+}
+
+async function route() {
+  if (!S.me) return;
+  if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+  const parts = (location.hash.replace(/^#\/?/, '') || 'board').split('/').map(decodeURIComponent);
+  const [name, ...args] = parts;
+  let main;
+  try {
+    if (name === 'course') { main = shell('courses'); cleanup = await renderCourse(main, args[0]); }
+    else if (name === 'attendance') { main = shell(myInstructorId() ? 'today' : 'courses'); cleanup = await renderAttendance(main, args[0], args[1], args[2]); }
+    else {
+      const r = ROUTES.find((x) => x.path === name && x.show()) || ROUTES[0];
+      main = shell(r.path);
+      cleanup = await r.render(main, ...args);
+    }
+  } catch (e) {
+    console.error(e);
+    if (main) mount(main, h('div', { class: 'card err' }, 'Could not load this page: ', errMsg(e)));
+  }
+  window.scrollTo(0, 0);
+}
+
+export async function refreshCore() { await loadCore(); }
+
+async function start(user) {
+  S.user = user;
+  if (!user) { S.me = null; if (cleanup) { cleanup(); cleanup = null; } renderAuth(root); return; }
+  mount(root, h('div', { class: 'loading' }, 'Loading…'));
+  try {
+    const me = await db.get(`users/${user.uid}`);
+    if (!me) { await renderOnboarding(root, user, () => start(user)); return; }
+    S.me = me;
+    await loadCore();
+    await route();
+  } catch (e) {
+    console.error(e);
+    mount(root, h('div', { class: 'center card err' }, 'Could not load your account: ', errMsg(e),
+      h('p', null, h('button', { onclick: () => db.signOut() }, 'Sign out'))));
+  }
+}
+
+window.addEventListener('hashchange', route);
+window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); toast(errMsg(e.reason), 'err'); });
+db.onAuth(start);
+
+if ('serviceWorker' in navigator && !db.isMock && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}

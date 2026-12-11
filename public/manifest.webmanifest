@@ -1,0 +1,12 @@
+{
+  "name": "STC Management",
+  "short_name": "STC",
+  "start_url": "./#/board",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f7fa",
+  "theme_color": "#0f4c81",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
