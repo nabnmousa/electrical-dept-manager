@@ -1,2 +1,52 @@
-# electrical-dept-manager
-Attendance management system
+# STC Management
+
+A free web app for the STC vocational training centre. It covers sections, the weekly timetable, a live board of every course and instructor (with WhatsApp buttons), trainee attendance (P / S / U), instructor check-ins, and monthly and annual reports exported to Excel.
+
+**App:** https://nabnmousa.github.io/electrical-dept-manager/
+
+It runs on free services only:
+- **Firebase** (Spark plan, project `stc-management-system`): sign-in and the database.
+- **GitHub Pages**: the website, published automatically from the `public/` folder on every push to `main`.
+
+There's no server and nothing to build. Firebase and SheetJS (Excel) load from their official servers.
+
+## Security
+- Every read and write is checked by `firestore.rules`. If you change that file, paste it into Firebase console → Firestore Database → Rules and click **Publish**.
+- The Firebase settings in `public/js/config.js` are not secret: they only identify the project. The rules decide who can see what.
+- The first account to sign up becomes administrator. Everyone else needs an invitation and a verified email.
+
+## Daily use
+
+| Who | What they do |
+|---|---|
+| **Admin** | **Admin page:** create the 7 sections, import the STC timetable (.xlsx), assign a senior instructor to each section, and set the date instructor attendance counts from. |
+| **Senior instructor** | **People page:** invite instructors and add their WhatsApp numbers.<br>**Course page:** import trainees from Excel, paste the course's WhatsApp group link, and edit the weekly timetable.<br>Edit any attendance at any time; every edit is kept in *Edit history*.<br>**Reports:** monthly and annual trainee attendance, instructor attendance, section summary, all downloadable as Excel. |
+| **Instructor** | **My sessions:** press **Start session** at the start of each period. This records the instructor's own attendance and shows "In session" on the live board.<br>**Attendance:** every trainee starts as P; tap the ones who are S or U and save. The *Day* column is the daily attendance. A period column changes the status for that period only. Instructors can edit from 10 minutes before their period until the end of the day. |
+| **Everyone** | **Live board:** what every course is doing right now (subject, room, instructor, and whether the session started).<br>The **Instructors** tab shows each instructor's status.<br>Green buttons open WhatsApp to the instructor or to the course group. |
+
+**Inviting people.** An invited person opens the app and chooses *First time? Create account* with **the same email**. Then they click the verification link they receive by email (check the spam folder).
+
+**Phone install.** Open the app in Chrome or Safari, then choose *Add to Home screen* from the browser menu.
+
+### Attendance codes
+- **P**: present
+- **S**: authorized absence
+- **U**: unauthorized absence
+
+## Free-plan limits
+The Firebase Spark plan allows 50,000 reads and 20,000 writes per day. Opening the app costs about 60 reads, and one day of attendance for a course is 1 write, so a whole centre stays far below the limits.
+
+## Files
+```
+public/                 the website
+  index.html, css/, js/ app code (plain JavaScript modules, no build step)
+  js/config.js          Firebase project settings, sections, timing rules
+  js/timetable.js       reads the STC timetable workbook
+firestore.rules         database security rules
+.github/workflows/      automatic deploy to GitHub Pages
+```
+
+## Next phase
+- Subject curriculum and hours.
+- Activities and exams with weights.
+- Marks out of 20, and the cumulative evaluation summary.

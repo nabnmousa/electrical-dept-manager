@@ -1,0 +1,152 @@
+rules_version = '2';
+
+// STC Management System – Firestore security rules.
+// Roles: admin (whole centre), senior (one section), instructor (courses they teach).
+// Paste this whole file into Firebase console → Firestore Database → Rules → Publish.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function emailKey() { return request.auth.token.email.lower(); }
+    function userPath(u) { return /databases/$(database)/documents/users/$(u); }
+    function isActive() { return signedIn() && exists(userPath(uid())); }
+    function me() { return get(userPath(uid())).data; }
+    function isAdmin() { return isActive() && me().role == 'admin'; }
+    function isSenior() { return isActive() && me().role == 'senior'; }
+    function seniorOf(sectionId) { return isSenior() && me().sectionId == sectionId; }
+    function course(code) { return get(/databases/$(database)/documents/courses/$(code)).data; }
+    function manages(code) { return isAdmin() || seniorOf(course(code).sectionId); }
+    function myInstructorId() { return me().get('instructorId', ''); }
+    function teaches(code) {
+      return isActive() && myInstructorId() != ''
+        && myInstructorId() in course(code).get('instructorIds', []);
+    }
+    function canSee(code) { return manages(code) || teaches(code); }
+    function pad(n) { return (n < 10 ? '0' : '') + string(n); }
+    // Beirut midnight + 3 h always falls on the same calendar day in UTC.
+    function dateOf(ts) {
+      let t = ts + duration.value(3, 'h');
+      return string(t.year()) + '-' + pad(t.month()) + '-' + pad(t.day());
+    }
+    function sameDay(dayStart) {
+      return request.time >= dayStart && request.time < dayStart + duration.value(1, 'd');
+    }
+
+    // ---------- settings & first admin ----------
+    match /meta/{docId} {
+      allow read: if signedIn();
+      // The very first account to sign up becomes admin (bootstrap happens once).
+      allow create: if docId == 'bootstrap' && signedIn()
+        && !exists(/databases/$(database)/documents/meta/bootstrap)
+        && request.resource.data.adminUid == uid()
+        && getAfter(userPath(uid())).data.role == 'admin';
+      allow create, update: if docId != 'bootstrap' && isAdmin();
+      allow delete: if false;
+    }
+
+    // ---------- users & invitations ----------
+    match /users/{userId} {
+      allow read: if isActive() || (signedIn() && userId == uid());
+      allow create: if signedIn() && userId == uid()
+        && request.resource.data.email == emailKey()
+        && (
+          // bootstrap admin
+          (request.resource.data.role == 'admin'
+            && !exists(/databases/$(database)/documents/meta/bootstrap)
+            && existsAfter(/databases/$(database)/documents/meta/bootstrap))
+          ||
+          // invited person, with a verified email, gets exactly the invited role
+          (request.auth.token.email_verified == true
+            && exists(/databases/$(database)/documents/invites/$(emailKey()))
+            && request.resource.data.role == get(/databases/$(database)/documents/invites/$(emailKey())).data.role
+            && request.resource.data.sectionId == get(/databases/$(database)/documents/invites/$(emailKey())).data.sectionId
+            && request.resource.data.instructorId == get(/databases/$(database)/documents/invites/$(emailKey())).data.instructorId)
+        );
+      allow update: if isAdmin()
+        || (signedIn() && userId == uid()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone']));
+      allow delete: if isAdmin();
+    }
+
+    match /invites/{email} {
+      allow read: if isAdmin() || isSenior() || (signedIn() && email == emailKey());
+      allow create: if isAdmin()
+        || (isSenior() && request.resource.data.role == 'instructor');
+      allow update: if isAdmin()
+        || (isSenior() && request.resource.data.role == 'instructor' && resource.data.role == 'instructor');
+      allow delete: if isAdmin() || (isSenior() && resource.data.role == 'instructor');
+    }
+
+    // ---------- structure: sections, courses (each holds its weekly timetable), instructors ----------
+    match /sections/{sectionId} {
+      allow read: if isActive();
+      allow write: if isAdmin();
+    }
+
+    match /courses/{code} {
+      allow read: if isActive();
+      allow create: if isAdmin() || seniorOf(request.resource.data.sectionId);
+      allow delete: if isAdmin() || seniorOf(resource.data.sectionId);
+      allow update: if isAdmin()
+        || (seniorOf(resource.data.sectionId)
+            && request.resource.data.sectionId == resource.data.sectionId);
+    }
+
+    match /instructors/{instructorId} {
+      allow read: if isActive();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || isSenior()
+        || (isActive() && myInstructorId() == instructorId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone']));
+    }
+
+    // ---------- trainees ----------
+    match /trainees/{traineeId} {
+      allow get: if isActive() && (resource == null || canSee(resource.data.courseCode));
+      allow list: if isActive() && canSee(resource.data.courseCode);
+      allow create: if manages(request.resource.data.courseCode);
+      allow update: if manages(resource.data.courseCode) && manages(request.resource.data.courseCode);
+      allow delete: if manages(resource.data.courseCode);
+    }
+
+    // ---------- trainee attendance: one doc per course per day ----------
+    match /attendance/{attId} {
+      // reading a day that has no record yet reveals nothing, so it is allowed
+      allow get: if isActive() && (resource == null || canSee(resource.data.courseCode));
+      allow list: if isActive() && canSee(resource.data.courseCode);
+      allow create, update: if isActive()
+        && attId == request.resource.data.courseCode + '_' + request.resource.data.date
+        && request.resource.data.date == dateOf(request.resource.data.dayStart)
+        && (resource == null || (resource.data.courseCode == request.resource.data.courseCode
+                                 && resource.data.dayStart == request.resource.data.dayStart))
+        && (manages(request.resource.data.courseCode)
+            || (teaches(request.resource.data.courseCode) && sameDay(request.resource.data.dayStart)));
+      allow delete: if manages(resource.data.courseCode);
+
+      match /log/{logId} {
+        allow read: if isActive() && canSee(resource.data.courseCode);
+        allow create: if isActive() && request.resource.data.by == uid()
+          && canSee(request.resource.data.courseCode);
+        allow update, delete: if false;
+      }
+    }
+
+    // ---------- instructor attendance: one check-in per course period per day ----------
+    match /checkins/{checkinId} {
+      allow read: if isActive();
+      allow create: if isActive()
+        && checkinId == request.resource.data.date + '_' + request.resource.data.courseCode + '_' + string(request.resource.data.period)
+        && (manages(request.resource.data.courseCode)
+            || (teaches(request.resource.data.courseCode)
+                && request.resource.data.instructorId == myInstructorId()
+                && request.resource.data.uid == uid()
+                && request.resource.data.status == 'P'
+                && request.resource.data.date == dateOf(request.resource.data.dayStart)
+                && sameDay(request.resource.data.dayStart)));
+      allow update, delete: if manages(resource.data.courseCode);
+    }
+  }
+}
