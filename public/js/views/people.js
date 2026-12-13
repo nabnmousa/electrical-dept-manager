@@ -4,7 +4,7 @@ import { S, isAdmin, sectionName, instructor, loadCore } from '../state.js';
 
 export async function renderPeople(main) {
   const [invites, users] = await Promise.all([db.list('invites'), db.list('users')]);
-  const usersByEmail = Object.fromEntries(users.map((u) => [u.email, u]));
+  const usersByEmail = Object.fromEntries(users.map((u) => [String(u.email || '').toLowerCase(), u]));
   const admin = isAdmin();
   const mySec = S.me.sectionId;
   const visibleInvites = invites.filter((i) => admin || i.sectionId === mySec || i.createdBy === S.user.uid).sort((a, b) => a.id.localeCompare(b.id));
@@ -14,7 +14,7 @@ export async function renderPeople(main) {
   mount(main,
     h('div', { class: 'page-head' }, h('h2', null, 'People'),
       h('button', { class: 'primary', onclick: () => inviteForm(null) }, '+ Invite someone')),
-    h('p', { class: 'small muted' }, 'To give someone access: invite their email here. They open the app, choose "First time? Create account" with the same email, and confirm the link they receive by email.'),
+    h('p', { class: 'small muted' }, 'To give someone access: invite their email here, then send them the invitation message (WhatsApp or email) that opens after you save. It has a join link; they create their account with that email and confirm the verification email.'),
 
     h('h3', null, 'Instructors (timetable names)'),
     h('p', { class: 'small muted' }, 'Add phone numbers so everyone can message instructors on WhatsApp from the live board.'),
@@ -40,6 +40,7 @@ export async function renderPeople(main) {
         h('div', { class: 'grow' }, h('b', null, v.name || v.id), ' ', h('span', { class: 'small muted' }, v.id),
           h('div', { class: 'small' }, roleName(v.role), v.sectionId ? ` · ${sectionName(v.sectionId)}` : '', v.instructorId ? ` · timetable: ${instructor(v.instructorId)?.name || v.instructorId}` : '')),
         h('span', { class: `badge ${joined ? 'ok' : 'warn'}` }, joined ? 'Joined' : 'Waiting'),
+        !joined ? h('button', { class: 'small', onclick: () => shareInvite(v) }, 'Send invitation message') : null,
         (admin || v.role === 'instructor') ? h('button', { class: 'small ghost', onclick: async () => {
           if (!confirm(`Delete the invitation for ${v.id}?`)) return;
           await db.remove(`invites/${v.id}`); window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -50,7 +51,7 @@ export async function renderPeople(main) {
     h('div', { class: 'list' }, visibleUsers.map((u) => h('div', { class: 'item' },
       h('div', { class: 'grow' }, h('b', null, u.name), ' ', h('span', { class: 'small muted' }, u.email),
         h('div', { class: 'small' }, roleName(u.role), u.sectionId ? ` · ${sectionName(u.sectionId)}` : '', u.instructorId ? ` · timetable: ${instructor(u.instructorId)?.name || u.instructorId}` : '')),
-      admin && u.id !== S.user.uid ? h('button', { class: 'small', onclick: () => editUser(u) }, 'Edit') : null))));
+      admin ? h('button', { class: 'small', onclick: () => editUser(u) }, 'Edit') : null))));
 }
 
 function teachesInSection(instructorId, sectionId) {
@@ -88,15 +89,63 @@ export function inviteForm(pre) {
     const e = email.value.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('Enter a valid email.', 'err'); return false; }
     if (role.value === 'senior' && !sec.value) { toast('Choose the section this senior instructor manages.', 'err'); return false; }
+    const existing = (await db.list('users')).find((u) => String(u.email || '').toLowerCase() === e);
+    if (existing) {
+      if (!isAdmin()) { toast(`${e} already has an account. Ask the administrator to change it.`, 'err'); return false; }
+      const upd = { sectionId: sec.value, instructorId: ins.value };
+      if (existing.id !== S.user.uid) upd.role = role.value; // never change your own role here
+      if (name.value.trim()) upd.name = name.value.trim();
+      const ops = [{ op: 'update', path: `users/${existing.id}`, data: upd }];
+      if (ins.value && phone.value.trim()) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
+      if (role.value === 'senior' && sec.value) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: upd.name || existing.name || '' } });
+      await db.batch(ops);
+      if (existing.id === S.user.uid) Object.assign(S.me, upd);
+      await loadCore();
+      toast(`${e} already had an account, so it was updated directly${existing.id === S.user.uid && role.value !== existing.role ? ' (your own role stays the same)' : ''}.`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      return;
+    }
     const data = { email: e, name: name.value.trim(), role: role.value, sectionId: sec.value, instructorId: ins.value, phone: phone.value.trim(), createdBy: S.user.uid, createdAt: db.now() };
     const ops = [{ op: 'set', path: `invites/${e}`, data }];
     if (ins.value && phone.value.trim()) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
     if (role.value === 'senior' && isAdmin()) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: data.name } });
     await db.batch(ops);
     await loadCore();
-    toast(`Invited ${e}. Tell them to open the app and create an account with this email.`);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
+    setTimeout(() => shareInvite({ ...data, id: e }), 50);
   } }]);
+}
+
+const ROLE_WORD = { admin: 'administrator', senior: 'senior instructor', instructor: 'instructor' };
+
+export function inviteMessage(v) {
+  const base = location.origin + location.pathname;
+  const link = `${base}#/join/${encodeURIComponent(v.id || v.email)}`;
+  return `Hello ${v.name || ''},\n\nYou are invited to STC Management as ${ROLE_WORD[v.role] || v.role}${v.sectionId ? ` (${sectionName(v.sectionId)})` : ''}.\n\n`
+    + `1. Open this link: ${link}\n`
+    + `2. Create your account with this email: ${v.id || v.email}\n`
+    + `3. Open the verification email we send you (check Spam too), then go back to the app and press Continue.\n\n`
+    + `Tip: on your phone choose "Add to Home screen" to install the app.`;
+}
+
+export function shareInvite(v) {
+  const text = inviteMessage(v);
+  const wa = v.phone ? waLink(v.phone, text) : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  const mail = `mailto:${encodeURIComponent(v.id || v.email)}?subject=${encodeURIComponent('Your STC Management invitation')}&body=${encodeURIComponent(text)}`;
+  const box = h('textarea', { rows: 9, readonly: true, style: { width: '100%' } });
+  box.value = text;
+  const copy = h('button', null, 'Copy message');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text); toast('Message copied.'); }
+    catch { box.select(); document.execCommand('copy'); toast('Message copied.'); }
+  });
+  modal(`Send the invitation to ${v.name || v.id || v.email}`, h('div', { class: 'stack' },
+    h('p', { class: 'small' }, 'The app does not send invitations by itself. Send this message so they know how to join:'),
+    box,
+    h('div', { class: 'row wrap' },
+      h('a', { class: 'btn wa', href: wa, target: '_blank', rel: 'noopener' }, v.phone ? 'Send on WhatsApp' : 'WhatsApp (choose contact)'),
+      h('a', { class: 'btn', href: mail }, 'Send by email'),
+      copy)));
 }
 
 function editInstructor(i) {
@@ -117,21 +166,26 @@ function editInstructor(i) {
 }
 
 function editUser(u) {
+  const self = u.id === S.user.uid;
   const role = roleSelect(u.role);
+  if (self) role.disabled = true;
   const sec = sectionSelect(u.sectionId || '');
   const ins = instructorSelect(u.instructorId || '');
   const name = h('input', { value: u.name || '' });
   modal(`Account: ${u.email}`, h('div', { class: 'stack' },
     h('label', null, 'Name', name), h('label', null, 'Role', role), h('label', null, 'Section', sec), h('label', null, 'Name in the timetable', ins)),
   [
-    { label: 'Remove access', class: 'danger', onClick: async () => {
+    self ? null : { label: 'Remove access', class: 'danger', onClick: async () => {
       if (!confirm(`Remove ${u.email}'s access? They can no longer use the app until invited again.`)) return false;
       await db.batch([{ op: 'delete', path: `users/${u.id}` }, { op: 'delete', path: `invites/${u.email}` }]);
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } },
     { label: 'Save', class: 'primary', onClick: async () => {
-      await db.update(`users/${u.id}`, { name: name.value.trim(), role: role.value, sectionId: sec.value, instructorId: ins.value });
+      const upd = { name: name.value.trim(), sectionId: sec.value, instructorId: ins.value };
+      if (!self) upd.role = role.value;
+      await db.update(`users/${u.id}`, upd);
+      if (self) { Object.assign(S.me, upd); await loadCore(); }
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } },
-  ]);
+  ].filter(Boolean));
 }

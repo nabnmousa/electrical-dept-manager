@@ -78,6 +78,7 @@ async function start(user) {
     const me = await db.get(`users/${user.uid}`);
     if (!me) { await renderOnboarding(root, user, () => start(user)); return; }
     S.me = me;
+    if (location.hash.startsWith('#/join')) history.replaceState(null, '', location.pathname + '#/board');
     await loadCore();
     await route();
   } catch (e) {

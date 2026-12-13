@@ -2,8 +2,12 @@ import * as db from '../db.js';
 import { h, mount, toast, busy, errMsg } from '../util.js';
 import { APP_NAME } from '../config.js';
 
-export function renderAuth(root, mode = 'in') {
-  const email = h('input', { type: 'email', placeholder: 'Email', autocomplete: 'email', required: true });
+export function renderAuth(root, mode = 'in', prefill = '') {
+  if (mode === 'in' && !prefill) {
+    const m = location.hash.match(/^#\/join\/(.+)$/);
+    if (m) { mode = 'up'; prefill = decodeURIComponent(m[1]); }
+  }
+  const email = h('input', { type: 'email', placeholder: 'Email', autocomplete: 'email', required: true, value: prefill || null });
   const pw = h('input', { type: 'password', placeholder: 'Password (at least 6 characters)', autocomplete: mode === 'up' ? 'new-password' : 'current-password', required: true });
   const name = h('input', { type: 'text', placeholder: 'Full name', autocomplete: 'name', required: true });
   const btn = h('button', { class: 'primary wide', type: 'submit' }, mode === 'up' ? 'Create account' : 'Sign in');
@@ -23,12 +27,12 @@ export function renderAuth(root, mode = 'in') {
     h('div', { class: 'card auth-card' },
       h('h1', null, APP_NAME),
       h('p', { class: 'muted' }, mode === 'up'
-        ? 'Create your account with the email your senior instructor invited.'
+        ? (prefill ? 'Welcome! Choose a password to create your account. Already created it? Use "I already have an account".' : 'Create your account with the email your senior instructor invited.')
         : 'Sign in to continue.'),
       form,
       h('div', { class: 'row between small' },
         mode === 'up'
-          ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); renderAuth(root, 'in'); } }, 'I already have an account')
+          ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); history.replaceState(null, '', location.pathname); renderAuth(root, 'in', email.value); } }, 'I already have an account')
           : h('a', { href: '#', onclick: (e) => { e.preventDefault(); renderAuth(root, 'up'); } }, 'First time? Create account'),
         mode === 'in' ? h('a', {
           href: '#',
