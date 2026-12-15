@@ -1,2 +1,6 @@
 node_modules/
 .DS_Store
+# never commit real data (the repository is public)
+*.xlsx
+*.xls
+*.csv

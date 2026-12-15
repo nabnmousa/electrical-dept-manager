@@ -1,0 +1,16 @@
+{
+  "name": "stc-management",
+  "version": "1.0.0",
+  "description": "STC vocational training centre management app (attendance, live board, reports)",
+  "scripts": {
+    "test:parser": "node tests/parse.test.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "xlsx": "^0.18.5"
+  }
+}
