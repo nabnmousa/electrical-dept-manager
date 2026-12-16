@@ -28,6 +28,12 @@ service cloud.firestore {
     function canSee(code) { return manages(code) || teaches(code); }
     function isStaff() { return isActive() && me().role == 'staff'; }
     function canRead(code) { return isStaff() || canSee(code); }
+    // The senior of an instructor's own section marks that instructor's periods, in any course.
+    function instructorSection(id) {
+      return exists(/databases/$(database)/documents/instructors/$(id))
+        ? get(/databases/$(database)/documents/instructors/$(id)).data.get('sectionId', '') : '';
+    }
+    function seniorOfInstructor(id) { return isSenior() && id != '' && instructorSection(id) != '' && seniorOf(instructorSection(id)); }
     function pad(n) { return (n < 10 ? '0' : '') + string(n); }
     // Beirut midnight + 3 h always falls on the same calendar day in UTC.
     function dateOf(ts) {
@@ -145,13 +151,18 @@ service cloud.firestore {
       allow create: if isActive()
         && checkinId == request.resource.data.date + '_' + request.resource.data.courseCode + '_' + string(request.resource.data.period)
         && (manages(request.resource.data.courseCode)
+            || seniorOfInstructor(request.resource.data.instructorId)
             || (teaches(request.resource.data.courseCode)
                 && request.resource.data.instructorId == myInstructorId()
                 && request.resource.data.uid == uid()
                 && request.resource.data.status == 'P'
                 && request.resource.data.date == dateOf(request.resource.data.dayStart)
                 && sameDay(request.resource.data.dayStart)));
-      allow update, delete: if manages(resource.data.courseCode);
+      allow update: if manages(resource.data.courseCode)
+        || (seniorOfInstructor(resource.data.instructorId)
+            && request.resource.data.instructorId == resource.data.instructorId
+            && request.resource.data.courseCode == resource.data.courseCode);
+      allow delete: if manages(resource.data.courseCode);
     }
 
     // ---------- daily situation report of a section: one doc per section per day ----------

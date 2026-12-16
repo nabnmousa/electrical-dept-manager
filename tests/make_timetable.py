@@ -27,7 +27,10 @@ COURSES = [
 ]
 SUBJECTS = ['Workshop', 'Theory', 'Mathematics', 'English', 'Drawing', 'Safety', 'Computer']
 # instructor pool per course (first two are special for the tests)
-TEACHERS = {'EE': ['Issa', 'Nabil'], 'GE': ['Nabil', 'Electric X'], 'GEI': ['Karim', 'Issa'], 'Phv': ['Karim', 'Nabil']}
+TEACHERS = {'EE': ['Issa', 'Nabil'], 'GE': ['Nabil', 'Electric X', 'Teacher AM A'], 'GEI': ['Karim', 'Issa'], 'Phv': ['Karim', 'Nabil']}
+
+# Section of each instructor in the Index sheet ("Teacher AM A" belongs to Mechanics I but also teaches GE)
+HOME = {'Teacher AM A': 'Mechanics I'}
 
 def teacher_for(code, i):
     pool = TEACHERS.get(code) or [f'Teacher {code} A', f'Teacher {code} B']
@@ -62,7 +65,7 @@ def build(path):
     idx = wb.create_sheet('Index')
     idx.append(['No.', 'Instructor', 'Section', 'Sessions'])
     for i, (t, (sec, n)) in enumerate(sorted(seen.items()), 1):
-        idx.append([i, t, sec, n])
+        idx.append([i, t, HOME.get(t, sec), n])
     wb.save(path)
     return n_slots
 

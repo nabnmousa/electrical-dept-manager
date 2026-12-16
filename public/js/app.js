@@ -17,12 +17,15 @@ import { renderDaily } from './views/daily.js';
 const root = document.getElementById('app');
 let cleanup = null; // unsubscribe function from the current screen
 
+// Menu order: Live board, Daily report, Courses, Schedules, then the rest. Instructors (no Daily report)
+// get My sessions right after the live board; anyone else who teaches gets it after Schedules.
 const ROUTES = [
   { path: 'board', label: 'Live board', icon: '◉', show: () => true, render: renderBoard },
-  { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId(), render: renderToday },
-  { path: 'schedules', label: 'Schedules', icon: '▥', show: () => true, render: renderSchedules },
-  { path: 'courses', label: 'Courses', icon: '▦', show: () => true, render: renderCourses },
+  { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId() && !canReport(), render: renderToday },
   { path: 'daily', label: 'Daily report', icon: '☰', show: () => canReport(), render: renderDaily },
+  { path: 'courses', label: 'Courses', icon: '▦', show: () => true, render: renderCourses },
+  { path: 'schedules', label: 'Schedules', icon: '▥', show: () => true, render: renderSchedules },
+  { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId() && canReport(), render: renderToday },
   { path: 'reports', label: 'Reports', icon: '▤', show: () => canReport(), render: renderReports },
   { path: 'people', label: 'People', icon: '☺', show: () => isManager(), render: renderPeople },
   { path: 'admin', label: 'Admin', icon: '⚙', show: () => isAdmin(), render: renderAdmin },

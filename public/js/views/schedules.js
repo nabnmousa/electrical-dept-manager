@@ -1,6 +1,7 @@
 // Weekly schedules by instructor, course and room, on screen and as Excel (one file or all at once).
-import { h, mount, busy, toast, DAY_NAMES, byName } from '../util.js';
-import { S, myInstructorId, instructorName, sectionName, instructor, course } from '../state.js';
+import { h, mount, busy, toast, modal, DAY_NAMES, byName } from '../util.js';
+import { S, myInstructorId, instructorName, sectionName, instructor, course, manages, isAdmin, instructorSection, mySectionOnly } from '../state.js';
+import { editSlot } from './courses.js';
 import { CENTRE_NAME } from '../config.js';
 import { excel, toBlob, saveBlob, put, border, sheetName, FILL } from '../xls.js';
 
@@ -63,12 +64,15 @@ export function schedule(kind, id) {
 
 // ---------- screen ----------
 export async function renderSchedules(main) {
+  const only = mySectionOnly(); // seniors work on their own section only
+  if (only) filter = only;
+  else if (filter !== 'all' && !S.sections.some((x) => x.id === filter)) filter = 'all';
   const body = h('div');
   mount(main,
     h('div', { class: 'page-head' }, h('h2', null, 'Schedules')),
     h('div', { class: 'tabs' }, [['instructors', 'Instructors'], ['courses', 'Courses'], ['rooms', 'Rooms']].map(([id, label]) =>
       h('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; renderSchedules(main); } }, label))),
-    h('div', { class: 'chips noprint' }, [{ id: 'all', name: 'All sections' }, ...S.sections].map((s) =>
+    only ? h('div', { class: 'muted' }, sectionName(only)) : h('div', { class: 'chips noprint' }, [{ id: 'all', name: 'All sections' }, ...S.sections].map((s) =>
       h('button', { class: `chip ${filter === s.id ? 'on' : ''}`, onclick: () => { filter = s.id; renderSchedules(main); } }, s.name))),
     body);
 
@@ -94,11 +98,36 @@ export async function renderSchedules(main) {
     h('div', { class: 'row wrap noprint' }, one, all, h('button', { class: 'ghost', onclick: () => window.print() }, 'Print')),
     h('h3', null, k.name(pick[tab]), h('span', { class: 'small muted' }, `  ${sch.count} period(s) a week`)),
     tab === 'instructors' && instructor(pick[tab]) ? h('div', { class: 'small muted' }, sectionName(instructor(pick[tab]).sectionId)) : null,
-    grid(tab, sch),
+    editHint(tab, pick[tab]),
+    grid(tab, sch, pick[tab]),
     tab === 'instructors' ? loadTable(list) : null);
 }
 
-function grid(kind, sch) {
+// Which cells may I edit? Courses: those I manage. Instructors: their periods in courses I manage, and
+// empty cells of instructors of my section (to give them a new period).
+const canAssign = (id) => isAdmin() || (!!mySectionOnly() && instructorSection(id) === mySectionOnly());
+function editHint(kind, id) {
+  const ok = (kind === 'courses' && manages(id)) || (kind === 'instructors' && (canAssign(id) || S.courses.some((c) => manages(c.code))));
+  return ok ? h('div', { class: 'small muted noprint' }, kind === 'courses' ? 'Tap a cell to change it.' : 'Tap a period to change it, or an empty cell to give this instructor a period in one of your courses.') : null;
+}
+
+function onCell(kind, id, d, per, list) {
+  if (kind === 'courses') { if (manages(id)) return () => editSlot(course(id), d, per); return null; }
+  if (kind !== 'instructors') return null;
+  const mine = list.find((s) => manages(s.code));
+  if (mine) return () => editSlot(mine.c, d, per);
+  if (list.length || !canAssign(id)) return null;
+  const free = S.courses.filter((c) => manages(c.code) && !(c.slots || []).some((s) => s.day === d && s.period === per));
+  if (!free.length) return null;
+  return () => {
+    const sel = h('select', null, free.map((c) => h('option', { value: c.code }, `${c.code} – ${c.name}`)));
+    modal(`${instructorName(id)} · ${DAY_NAMES[d]} · P${per}`, h('div', { class: 'stack' },
+      h('label', null, 'Course (free at this time)', sel)),
+    [{ label: 'Next', class: 'primary', onClick: () => { setTimeout(() => editSlot(course(sel.value), d, per, id), 0); } }]);
+  };
+}
+
+function grid(kind, sch, id) {
   const k = KINDS[kind];
   return h('div', { class: 'scroll' }, h('table', { class: 'tt' },
     h('thead', null, h('tr', null, h('th', null, ''), sch.periods.map((p) => h('th', null, `P${p.period}`, h('div', { class: 'small muted' }, `${p.start}–${p.end}`))))),
@@ -106,22 +135,31 @@ function grid(kind, sch) {
       h('th', null, DAY_NAMES[d].slice(0, 3)),
       sch.periods.map((p) => {
         const list = sch.cells[`${d}_${p.period}`] || [];
-        return h('td', { class: list.length ? (list.length > 1 ? 'filled clash' : 'filled') : '' }, list.map((s) => h('div', null,
+        const click = id ? onCell(kind, id, d, p.period, list) : null;
+        return h('td', { class: `${list.length ? (list.length > 1 ? 'filled clash' : 'filled') : ''} ${click ? 'clickable' : ''}`, onclick: click }, list.map((s) => h('div', null,
           h('div', { class: 'small', dir: 'auto' }, k.line1(s)),
           h('div', { class: 'tiny muted', dir: 'auto' }, k.line2(s)))));
       }))))));
 }
 
-// Teaching load of every instructor in the list.
+// Teaching load: periods a week and subjects. With a section on, the section's own instructors count all
+// their periods; "common" instructors of other sections count only their periods in this section.
 function loadTable(list) {
   const sess = allSessions();
-  return [h('h3', null, 'Periods per week'),
+  const rows = list.map((e) => {
+    const common = filter !== 'all' && instructorSection(e.id) !== filter;
+    const mine = sess.filter((s) => s.instructorId === e.id && (!common || (s.c.sectionId || '') === filter));
+    return { e, common, mine };
+  }).sort((a, b) => (a.common - b.common) || byName(a.e, b.e));
+  return [h('h3', null, 'Teaching load'),
     h('div', { class: 'scroll' }, h('table', { class: 'plain' },
-      h('thead', null, h('tr', null, h('th', null, 'Instructor'), h('th', null, 'Section'), h('th', null, 'Periods'), h('th', null, 'Courses'))),
-      h('tbody', null, list.map((e) => {
-        const mine = sess.filter((s) => s.instructorId === e.id);
+      h('thead', null, h('tr', null, h('th', null, 'Instructor'), h('th', null, 'Periods / week'), h('th', null, 'Subjects'), h('th', null, 'Courses'))),
+      h('tbody', null, rows.map(({ e, common, mine }) => {
+        const subjects = [...new Set(mine.map((s) => s.subject))];
         return h('tr', { class: 'clickable', onclick: () => { pick.instructors = e.id; window.dispatchEvent(new HashChangeEvent('hashchange')); } },
-          h('td', null, e.name), h('td', null, sectionName(instructor(e.id)?.sectionId)), h('td', null, mine.length),
+          h('td', null, e.name, common ? h('div', { class: 'tiny muted' }, `common · ${sectionName(instructorSection(e.id))}`) : h('div', { class: 'tiny muted' }, sectionName(instructorSection(e.id)))),
+          h('td', null, mine.length, common ? h('span', { class: 'tiny muted' }, ' here') : null),
+          h('td', { class: 'small', dir: 'auto' }, `${subjects.length}: ${subjects.join(', ')}`),
           h('td', { class: 'small' }, [...new Set(mine.map((s) => s.code))].join(', ')));
       }))))];
 }
