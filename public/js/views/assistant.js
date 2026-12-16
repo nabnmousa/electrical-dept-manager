@@ -8,9 +8,8 @@ import * as db from '../db.js';
 import { h, mount, busy, beirut, weekdayOf, monthDays, DAY_NAMES, byName } from '../util.js';
 import {
   S, isAdmin, sectionName, slotsOn, instructorSection, mySectionOnly,
-  traineesOf, situationsOf, countedAttendance,
+  traineesOf, situationsOf, countedAttendance, aiModel, aiModels, appCheckSetting,
 } from '../state.js';
-import { AI_DEFAULT_MODEL } from '../config.js';
 import { download } from '../xl.js';
 
 const chat = { history: [], items: [], owner: '', range: 'month' }; // kept while the app is open
@@ -231,11 +230,24 @@ export async function renderAssistant(main) {
       const ctx = await buildContext(chat.range);
       status.textContent = 'Thinking…';
       const prompt = encode(q, ctx);
-      const text = await db.askAI({
-        model: S.settings.aiModel || AI_DEFAULT_MODEL, system: SYSTEM(ctx.text), history: chat.history, prompt,
-        appCheckKey: S.settings.appCheckKey || '',
-        onChunk: (t) => { answer.text = decode(t, ctx.names); mount(live, renderMarkdown(answer.text, 'STC report')); },
-      });
+      // Try the chosen model, then the fallbacks when one is busy, out of free quota or retired.
+      let text, lastErr;
+      for (const model of aiModels()) {
+        try {
+          text = await db.askAI({
+            model, system: SYSTEM(ctx.text), history: chat.history, prompt, appCheck: appCheckSetting(),
+            onChunk: (t) => { answer.text = decode(t, ctx.names); mount(live, renderMarkdown(answer.text, 'STC report')); },
+          });
+          answer.model = model;
+          break;
+        } catch (e) {
+          lastErr = e;
+          if (!canFallBack(e)) throw e;
+          console.warn(`Gemini model ${model} unavailable, trying the next one.`, e);
+          status.textContent = 'That model is busy, trying another…';
+        }
+      }
+      if (text === undefined) throw lastErr;
       answer.text = decode(text, ctx.names);
       chat.history.push({ role: 'user', parts: [{ text: prompt }] }, { role: 'model', parts: [{ text }] });
       if (chat.history.length > 16) chat.history.splice(0, chat.history.length - 16);
@@ -262,12 +274,18 @@ export async function renderAssistant(main) {
   drawLog();
 }
 
+// Errors where another model may still work: quota, overload, or a model that no longer exists.
+function canFallBack(e) {
+  const m = String(e?.message || e);
+  return /429|quota|resource.?exhausted|rate.?limit|503|overloaded|unavailable|high demand|404|not.?found|not supported/i.test(m) && !/app.?check|api-not-enabled|not been used|SERVICE_DISABLED/i.test(m);
+}
+
 function aiError(e) {
   const m = String(e?.message || e);
   const fix = isAdmin() ? '' : ' Ask the administrator.';
   if (/api-not-enabled|not been used|disabled|SERVICE_DISABLED|AI Logic/i.test(m)) return `The assistant is not switched on yet. In the Firebase console open AI Logic, press Get started and choose the Gemini Developer API.${fix}`;
-  if (/app.?check/i.test(m)) return `Firebase App Check blocked the request. On the Admin page add the reCAPTCHA site key, or turn App Check enforcement off for AI Logic in the Firebase console.${fix}`;
-  if (/not.?found|404|model/i.test(m) && /model/i.test(m)) return `The Gemini model "${S.settings.aiModel || AI_DEFAULT_MODEL}" is not available. Choose another model on the Admin page.${fix}`;
+  if (/app.?check|recaptcha/i.test(m)) return `Firebase App Check blocked the request. Check that the reCAPTCHA key on the Admin page is the one registered in App Check, and that nabnmousa.github.io is in the key's allowed domains.${fix}`;
+  if (/not.?found|404|model/i.test(m) && /model/i.test(m)) return `The Gemini model "${aiModel()}" is not available. Choose another model on the Admin page.${fix}`;
   if (/429|quota|resource.?exhausted|rate/i.test(m)) return 'The free Gemini quota is used up for now. Try again in a minute (or tomorrow if the daily quota is reached).';
   if (/network|fetch|offline/i.test(m)) return 'No internet connection.';
   return `The assistant could not answer: ${m}`;

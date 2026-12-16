@@ -1,7 +1,7 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, modal, slug, beirut } from '../util.js';
-import { S, loadCore, instructorIdsOf, course, instructor } from '../state.js';
-import { DEFAULT_SECTIONS, COURSE_SECTION_OVERRIDES, AI_DEFAULT_MODEL } from '../config.js';
+import { S, loadCore, instructorIdsOf, course, instructor, aiModel, appCheckSetting } from '../state.js';
+import { DEFAULT_SECTIONS, COURSE_SECTION_OVERRIDES, AI_DEFAULT_MODEL, AI_MODELS } from '../config.js';
 import { parseTimetable, SECTION_HINTS } from '../timetable.js';
 import { xlsx, readWorkbook } from '../xl.js';
 import { inviteForm } from './people.js';
@@ -74,18 +74,36 @@ function dsrRecipients() {
 }
 
 function aiSettings() {
-  const model = h('input', { value: S.settings.aiModel || AI_DEFAULT_MODEL, placeholder: AI_DEFAULT_MODEL });
-  const key = h('input', { value: S.settings.appCheckKey || '', placeholder: 'reCAPTCHA v3 site key (optional)' });
+  const cur = aiModel();
+  const known = AI_MODELS.some((m) => m.id === cur);
+  const model = h('select', null, AI_MODELS.map((m) => h('option', { value: m.id, selected: m.id === cur }, m.label)),
+    h('option', { value: '', selected: !known }, 'Other…'));
+  const other = h('input', { value: known ? '' : cur, placeholder: 'e.g. gemini-3.8-flash' });
+  const otherLabel = h('label', { hidden: known }, 'Model id', other);
+  model.addEventListener('change', () => { otherLabel.hidden = !!model.value; });
+  const ac = appCheckSetting();
+  const prov = h('select', null,
+    [['enterprise', 'reCAPTCHA Enterprise (Fraud Defense)'], ['v3', 'reCAPTCHA v3'], ['off', 'None (AI Logic set to Unenforced)']]
+      .map(([v, t]) => h('option', { value: v, selected: v === ac.provider }, t)));
+  const key = h('input', { value: ac.key, placeholder: 'Site key registered in App Check' });
+  const keyLabel = h('label', { hidden: ac.provider === 'off' }, 'Site key', key);
+  prov.addEventListener('change', () => { keyLabel.hidden = prov.value === 'off'; });
   const b = h('button', { class: 'small' }, 'Save');
   b.addEventListener('click', () => busy(b, async () => {
-    await db.set('meta/settings', { aiModel: model.value.trim() || AI_DEFAULT_MODEL, appCheckKey: key.value.trim() }, true);
-    await loadCore(); toast('Saved.');
+    await db.set('meta/settings', {
+      aiModel: model.value || other.value.trim() || AI_DEFAULT_MODEL, aiModelChosen: true,
+      appCheckProvider: prov.value, appCheckKey: key.value.trim(),
+    }, true);
+    await loadCore(); toast('Saved. Reload the app if you changed the App Check key.');
   }));
   return h('div', { class: 'stack' },
     h('p', { class: 'small' }, 'The Assistant tab uses Google Gemini for free. To switch it on once: Firebase console → AI Services → AI Logic → Get started → choose the ', h('b', null, 'Gemini Developer API'), ' (no billing).'),
-    h('p', { class: 'small muted' }, 'That setup turns on App Check for AI Logic. Either paste a reCAPTCHA v3 site key below (registered in App Check for this web app), or set AI Logic to "Unenforced" in Firebase console → App Check → APIs.'),
-    h('label', null, 'Gemini model', model, h('span', { class: 'small muted' }, 'Change it if Google retires this model (see the AI Logic models page).')),
-    h('label', null, 'App Check reCAPTCHA v3 site key', key),
+    h('label', null, 'Gemini model', model,
+      h('span', { class: 'small muted' }, 'If this model is busy or its free quota is used up, the assistant switches to the next one by itself.')),
+    otherLabel,
+    h('label', null, 'App Check', prov,
+      h('span', { class: 'small muted' }, 'Must match Firebase console → App Check → this web app. The key\'s allowed domains must include nabnmousa.github.io.')),
+    keyLabel,
     h('div', null, b));
 }
 

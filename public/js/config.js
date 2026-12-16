@@ -49,5 +49,17 @@ export const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exce
 // At most this many administrator accounts. An admin can also lead a section and/or hold a staff title.
 export const MAX_ADMINS = 4;
 
-// AI assistant: default Gemini model (the admin can change it on the Admin page).
-export const AI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+// AI assistant: Gemini models offered on the Admin page (Gemini Developer API, no billing needed;
+// see https://firebase.google.com/docs/ai-logic/models). If the chosen model is busy, out of quota or
+// retired, the assistant tries the next ones in AI_FALLBACK_MODELS.
+export const AI_MODELS = [
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (recommended)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (newest; very small free quota)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (fastest, largest free quota)' },
+];
+export const AI_DEFAULT_MODEL = 'gemini-3.8-flash';
+export const AI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+
+// Firebase App Check for AI Logic. The site key is public (it is sent to every browser anyway).
+// 'enterprise' = reCAPTCHA Enterprise (Google Cloud "Fraud Defense"), 'v3' = reCAPTCHA v3, 'off' = none.
+export const APP_CHECK_DEFAULT = { provider: 'enterprise', key: '6LclUEkuAAAAAJbhSI6tKWlp0NlFI90dfdop613Z' };

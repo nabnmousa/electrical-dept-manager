@@ -239,10 +239,20 @@ with sync_playwright() as p:
 
     step('admin: AI assistant settings')
     pg.click('nav >> text=Admin')
-    pg.locator('label:has-text("Gemini model") input').fill('gemini-test-model')
+    msel = pg.locator('label:has-text("Gemini model") select')
+    assert msel.input_value() == 'gemini-3.8-flash', 'new default model'
+    assert pg.locator('label:has-text("App Check") select').input_value() == 'enterprise'
+    assert pg.locator('label:has-text("Site key") input').input_value().startswith('6L')
+    assert pg.locator('label:has-text("Model id")').is_hidden()
+    msel.select_option('')
+    pg.locator('label:has-text("Model id") input').fill('gemini-test-model')
     pg.locator('label:has-text("Gemini model")').locator('xpath=..').locator('button:has-text("Save")').click()
     pg.wait_for_selector('text=Saved.')
-    assert pg.evaluate("window.__store.get('meta/settings').aiModel") == 'gemini-test-model'
+    st = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('meta/settings')))")
+    assert st['aiModel'] == 'gemini-test-model' and st['aiModelChosen'] is True and st['appCheckProvider'] == 'enterprise', st
+    msel.select_option('gemini-3.8-flash')
+    pg.locator('label:has-text("Gemini model")').locator('xpath=..').locator('button:has-text("Save")').click()
+    pg.wait_for_function("window.__store.get('meta/settings').aiModel === 'gemini-3.8-flash'")
 
     step('schedules: instructor grid + Excel export')
     pg.click('nav >> text=Schedules')
@@ -539,6 +549,15 @@ with sync_playwright() as p:
     assert 'Issa' not in prompt and __import__('re').search(r'replace I\d+ at P3', prompt), prompt
     assert len(pg.evaluate("window.__lastAsk.history")) == 2
     shot('16-assistant')
+    assert pg.evaluate("window.__lastAsk.appCheck.provider") == 'enterprise'
+    # the chosen model is busy: the assistant falls back to the next one by itself
+    pg.evaluate("window.__aiBusy = ['gemini-3.8-flash']; window.__asked = []")
+    pg.fill('.aiinput textarea', 'How many periods today?')
+    pg.click('.aiinput button:has-text("Ask")')
+    pg.wait_for_function("document.querySelectorAll('.aimsg.model').length === 3 && !document.querySelectorAll('.aimsg.model')[2].innerText.startsWith('…')")
+    assert pg.evaluate("window.__asked") == ['gemini-3.8-flash', 'gemini-3.5-flash-lite'], pg.evaluate("window.__asked")
+    assert 'overloaded' not in pg.inner_text('.aimsg.model >> nth=2')
+    pg.evaluate("window.__aiBusy = []")
     pg.evaluate("window.__aiError = '[400] Firebase AI Logic API has not been used in project'")
     pg.fill('.aiinput textarea', 'hello')
     pg.click('.aiinput button:has-text("Ask")')

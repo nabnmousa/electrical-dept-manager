@@ -37,6 +37,7 @@ h3 { margin: 1.4rem 0 .6rem; font-size: 1.05rem; }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
 .tiny { font-size: .72rem; }
+[hidden] { display: none !important; }
 label { display: flex; flex-direction: column; gap: .25rem; font-size: .88rem; font-weight: 500; }
 input, select, textarea { font: inherit; padding: .5rem .6rem; border: 1px solid #cfd5df; border-radius: 8px; background: #fff; min-width: 0; }
 input[type=file] { border-style: dashed; }
