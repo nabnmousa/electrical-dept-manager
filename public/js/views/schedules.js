@@ -63,7 +63,9 @@ export function schedule(kind, id) {
 }
 
 // ---------- screen ----------
-export async function renderSchedules(main) {
+// #/schedules[/instructors|courses|rooms[/ID]] opens a given timetable.
+export async function renderSchedules(main, kind, id) {
+  if (KINDS[kind]) { tab = kind; if (id) pick[kind] = id; history.replaceState(null, '', '#/schedules'); }
   const only = mySectionOnly(); // seniors work on their own section only
   if (only) filter = only;
   else if (filter !== 'all' && !S.sections.some((x) => x.id === filter)) filter = 'all';

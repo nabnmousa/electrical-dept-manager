@@ -342,9 +342,8 @@ function staffTab(body, data, edit, date, dirty, drawSummary, saveAll) {
       mount(wrap,
         h('div', { class: 'pbox' }, h('b', null, `P${x.s.period}`), h('div', { class: 'tiny muted' }, p ? p.start : '')),
         h('div', { class: 'grow' },
-          h('b', null, instructorName(x.s.instructorId, x.s.instructor)),
-          !x.own ? h('span', { class: 'badge idle small' }, `common · ${sectionName(instructorSection(x.s.instructorId, x.c))}`) : null,
-          h('div', { class: 'small muted', dir: 'auto' }, `${x.c.code} · ${x.s.subject} · ${x.s.room || ''}`),
+          h('b', null, x.c.code), h('span', { class: 'small', dir: 'auto' }, ` · ${x.s.subject}`),
+          h('div', { class: 'small muted' }, `Room ${x.s.room || '—'}`),
           h('div', { class: 'tiny' },
             x.ck?.status === 'P' && x.ck.uid && !x.ck.markedBy ? h('span', { class: 'badge ok' }, 'Checked in') : null,
             !x.ck ? h('span', { class: 'badge idle' }, !started(date, x.s.period) ? 'Not started yet' : x.own ? 'No check-in · completed by default' : 'No check-in yet') : null,
@@ -360,13 +359,34 @@ function staffTab(body, data, edit, date, dirty, drawSummary, saveAll) {
     return wrap;
   };
 
+  // One block per instructor, their periods in time order.
+  const byInstructor = (list) => {
+    const m = new Map();
+    for (const x of list) {
+      const k = x.s.instructorId || `?${x.s.instructor}`;
+      (m.get(k) || m.set(k, []).get(k)).push(x);
+    }
+    return [...m.values()].map((l) => l.sort((a, b) => a.s.period - b.s.period))
+      .sort((a, b) => instructorName(a[0].s.instructorId, a[0].s.instructor).localeCompare(instructorName(b[0].s.instructorId, b[0].s.instructor)));
+  };
+  const block = (l) => {
+    const x0 = l[0];
+    const missed = l.filter((x) => x.status !== 'P').length;
+    return h('div', { class: 'insblock' },
+      h('div', { class: 'row wrap inshead' },
+        h('b', null, instructorName(x0.s.instructorId, x0.s.instructor)),
+        h('span', { class: 'small muted' }, `${l.length} period(s)`),
+        !x0.own ? h('span', { class: 'badge idle small' }, `common · ${sectionName(instructorSection(x0.s.instructorId, x0.c))}`) : null,
+        missed ? h('span', { class: 'badge bad small' }, `${missed} not completed`) : null),
+      h('div', { class: 'list' }, l.map(row)));
+  };
   const groups = [
-    ['Our instructors', data.sessions.filter((x) => x.own)],
-    ['Common instructors (from other sections) in our courses', data.sessions.filter((x) => !x.own)],
+    ['Our instructors', byInstructor(data.sessions.filter((x) => x.own))],
+    ['Common instructors (from other sections) in our courses', byInstructor(data.sessions.filter((x) => !x.own))],
   ].filter(([, l]) => l.length);
   mount(body,
     h('p', { class: 'small muted' }, 'Every period counts as completed unless you mark it S (authorized absence) or U (unauthorized). Add the replacement instructor if someone covered it. Periods with no check-in are saved as completed when you save or send the report.'),
-    groups.map(([title, list]) => [h('h3', null, title), h('div', { class: 'list' }, list.map(row))]),
+    groups.map(([title, list]) => [h('h3', null, title), list.map(block)]),
     h('div', { class: 'row sticky-actions' }, saveBtn));
 }
 

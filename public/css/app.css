@@ -168,3 +168,5 @@ tr.clickable:hover td { background: var(--brand-2); }
 .seg.sit button.on.OFF { background: var(--idle-bg); color: var(--idle); font-weight: 700; }
 .seg button:disabled { opacity: 1; }
 .item.sess.common { background: #fafbfc; }
+.insblock { margin: .2rem 0 .9rem; }
+.inshead { padding: .2rem .1rem .35rem; gap: .5rem; }

@@ -48,9 +48,11 @@ export async function renderCourse(main, code) {
         isGroupLink(c.whatsappGroup) ? h('a', { class: 'btn wa', href: c.whatsappGroup, target: '_blank', rel: 'noopener' }, 'WhatsApp group') : null,
         mgr ? h('button', { onclick: () => editCourse(c) }, 'Edit course') : null)),
     h('div', { class: 'muted' }, `${c.level || ''} · ${sectionName(c.sectionId)}`),
-    h('div', { class: 'row between' }, h('h3', null, 'Weekly timetable', mgr ? h('span', { class: 'small muted' }, '  (tap a cell to change it)') : null),
-      h('button', { class: 'small', onclick: (e) => busy(e.currentTarget, () => exportSchedules('courses', [c.code], `Timetable ${c.code}.xlsx`)) }, 'Download')),
-    mgr ? editableGrid(c) : weekGrid(null, c.code),
+    h('div', { class: 'row between' }, h('h3', null, 'Weekly timetable'),
+      h('div', { class: 'row' },
+        mgr ? h('a', { class: 'btn small', href: `#/schedules/courses/${encodeURIComponent(c.code)}` }, 'Edit in Schedules') : null,
+        h('button', { class: 'small', onclick: (e) => busy(e.currentTarget, () => exportSchedules('courses', [c.code], `Timetable ${c.code}.xlsx`)) }, 'Download'))),
+    weekGrid(null, c.code), // read only here: timetables are edited on the Schedules page
     h('h3', null, 'Instructors'),
     h('div', { class: 'list' }, teachers.map((t) => h('div', { class: 'item' },
       h('div', { class: 'grow' }, h('b', null, t.name),
@@ -97,20 +99,7 @@ function editCourse(c) {
   ].filter(Boolean));
 }
 
-// ---------- timetable editing (senior / admin) ----------
-function editableGrid(c) {
-  const grid = weekGrid(null, c.code);
-  const periods = S.settings.periods || [];
-  grid.querySelectorAll('tbody tr').forEach((tr) => {
-    const day = DAY_NAMES.findIndex((d) => d.slice(0, 3) === tr.firstChild.textContent);
-    [...tr.children].slice(1).forEach((td, i) => {
-      td.classList.add('clickable');
-      td.addEventListener('click', () => editSlot(c, day, periods[i].period));
-    });
-  });
-  return grid;
-}
-
+// ---------- timetable editing (used by the Schedules page) ----------
 // Edit one cell of a course's weekly timetable. `preset` pre-selects an instructor (from Schedules).
 export function editSlot(c, day, per, preset = '') {
   const slots = [...(c.slots || [])];

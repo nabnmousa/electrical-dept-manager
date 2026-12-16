@@ -168,9 +168,22 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=There can be at most 4 administrators.')
     pg.click('.modal button[aria-label=Close]')
     assert pg.evaluate("window.__store.has('invites/admin5@stc.test')") is False
+    # Profile: the administrators list, and my own second role
+    pg.click('nav >> text=Profile')
+    pg.wait_for_selector('h3:has-text("Administrators (4 of 4)")')
+    assert pg.locator('button:has-text("+ Add administrator")').count() == 0
+    pg.click('button:has-text("My second role")')
+    pg.locator('.modal label:has-text("Job title") select').select_option('Registrar')
+    pg.click('.modal button:has-text("Save")')
+    pg.wait_for_selector('.who >> text=Registrar')
+    assert pg.evaluate("window.__store.get('users/u_admin_stc_test').staffTitle") == 'Registrar'
+    pg.click('nav >> text=People')
     # give the new instructor a period from the course page
     pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/GE')
     pg.wait_for_selector('table.tt')
+    assert pg.locator('table.tt td.clickable').count() == 0, 'course page timetable is read only'
+    pg.click('a:has-text("Edit in Schedules")')
+    pg.wait_for_selector('h3:has-text("GE – General Electricity")')
     pg.locator('table.tt tbody tr').nth(4 - 1).locator('td').nth(6).click()  # Thursday P7
     pg.locator('.modal label:has-text("Instructor") select').select_option('rana-new')
     pg.click('.modal button:has-text("Save")')
@@ -180,6 +193,7 @@ with sync_playwright() as p:
     step('schedules: instructor grid + Excel export')
     pg.click('nav >> text=Schedules')
     pg.wait_for_selector('h2:text("Schedules")')
+    pg.click('.tabs >> text=Instructors')
     pg.locator('label:has-text("Instructor") select').select_option('issa')
     pg.wait_for_selector('h3:has-text("Issa")')
     assert pg.locator('table.tt td.filled').count() > 5
@@ -362,10 +376,14 @@ with sync_playwright() as p:
     nav = [t.strip() for t in pg.locator('nav a').all_inner_texts()]
     assert [n.split()[-1] if False else n for n in nav][:5] == ['◉Live board', '☰Daily report', '▦Courses', '▥Schedules', '✓My sessions'] or \
         [x[1:].strip() for x in nav[:5]] == ['Live board', 'Daily report', 'Courses', 'Schedules', 'My sessions'], nav
-    common = pg.locator('.sess.common', has_text='Teacher AM A')
+    common = pg.locator('.insblock', has_text='Teacher AM A').locator('.sess.common')
     assert common.count() > 0 and common.first.locator('.seg button').first.is_disabled()
     assert pg.locator('h3:has-text("Common instructors")').count() == 1
-    nabil_p1 = pg.locator('.sess', has_text='Nabil').filter(has_text='P1').first
+    nabil = pg.locator('.insblock', has_text='Nabil').first
+    assert nabil.locator('.inshead').inner_text().startswith('Nabil')
+    periods = [int(t.split('\n')[0][1:]) for t in nabil.locator('.pbox').all_inner_texts()]
+    assert periods == sorted(periods), periods  # one block per instructor, in time order
+    nabil_p1 = nabil.locator('.sess', has_text='P1').filter(has_text='EE').first
     nabil_p1.locator('.seg button:has-text("U")').click()
     nabil_p1.locator('.extra select').select_option('karim')
     nabil_p1.locator('.extra input').fill('Sick leave')
