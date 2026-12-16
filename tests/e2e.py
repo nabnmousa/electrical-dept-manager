@@ -189,19 +189,42 @@ with sync_playwright() as p:
     }""")
     pg.click('nav >> text=People'); pg.click('nav >> text=Profile')
     pg.wait_for_selector('.item:has-text("X One")')
+    # an account with several roles: remove one role at a time, or the whole account
     pg.locator('.item:has-text("X One") button:has-text("Delete")').click()
-    pg.click('.modal button:has-text("Keep as senior of Academic")')
-    pg.wait_for_selector('text=X One is now senior of Academic.')
+    pg.wait_for_selector('.modal >> text=has 3 roles')
+    pg.click('.modal button:has-text("Remove Registrar")')
+    pg.wait_for_selector('text=X One is now: Admin · Senior Academic.')
+    assert pg.evaluate("window.__store.get('users/u_x1').role") == 'admin'
+    assert pg.evaluate("window.__store.get('users/u_x1').staffTitle") == ''
+    pg.locator('.item:has-text("X One") button:has-text("Delete")').click()
+    pg.wait_for_selector('.modal >> text=has 2 roles')
+    pg.click('.modal button:has-text("Remove Administrator")')
+    pg.wait_for_selector('text=X One is now: Senior of Academic.')
     x1 = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('users/u_x1')))")
     assert x1['role'] == 'senior' and x1['staffTitle'] == '' and x1['sectionId'] == 'academic', x1
+    # a single role goes straight to the warning
     pg.locator('.item:has-text("X Two") button:has-text("Delete")').click()
-    pg.click('.modal button:has-text("Remove access")')
-    pg.wait_for_selector('text=X Two was removed.')
+    pg.wait_for_selector('.modal .warnbox:has-text("This is an administrator account.")')
+    pg.wait_for_selector('.modal >> text=Academic will have no senior instructor.')
+    pg.click('.modal button:has-text("Delete account")')
+    pg.wait_for_selector('text=X Two was deleted.')
     assert pg.evaluate("window.__store.has('users/u_x2')") is False
     assert pg.evaluate("window.__store.get('sections/academic').seniorEmail") == ''
     pg.wait_for_selector('h3:has-text("Administrators (3 of 4)")')
     assert pg.locator('button:has-text("+ Add administrator")').count() == 1
+    # People: any account (not your own) has Delete, behind a warning; Cancel keeps it
+    pg.evaluate("window.__store.set('users/u_x3', { email: 'x3@stc.test', name: 'X Three', role: 'staff', sectionId: '', staffTitle: 'Clerk', instructorId: '' })")
     pg.click('nav >> text=People')
+    pg.wait_for_selector('.item:has-text("X Three")')
+    assert pg.locator('.item:has-text("admin@stc.test") button:has-text("Delete")').count() == 0
+    pg.locator('.item:has-text("X Three") button:has-text("Delete")').click()
+    pg.wait_for_selector('.modal >> text=They lose access to the app at once.')
+    pg.click('.modal button:has-text("Cancel")')
+    assert pg.evaluate("window.__store.has('users/u_x3')") is True
+    pg.locator('.item:has-text("X Three") button:has-text("Delete")').click()
+    pg.click('.modal button:has-text("Delete account")')
+    pg.wait_for_selector('text=X Three was deleted.')
+    assert pg.evaluate("window.__store.has('users/u_x3')") is False
     # give the new instructor a period from the course page
     pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/GE')
     pg.wait_for_selector('table.tt')
