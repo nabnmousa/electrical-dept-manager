@@ -189,13 +189,21 @@ with sync_playwright() as p:
     }""")
     pg.click('nav >> text=People'); pg.click('nav >> text=Profile')
     pg.wait_for_selector('.item:has-text("X One")')
+    # an account with several roles: remove one role at a time, or the whole account
     pg.locator('.item:has-text("X One") button:has-text("Delete")').click()
-    pg.click('.modal button:has-text("Keep as senior of Academic")')
-    pg.wait_for_selector('text=X One is now senior of Academic.')
+    pg.wait_for_selector('.modal >> text=has 3 roles')
+    pg.click('.modal button:has-text("Remove Registrar")')
+    pg.wait_for_selector('text=X One is now: Admin · Senior Academic.')
+    assert pg.evaluate("window.__store.get('users/u_x1').role") == 'admin'
+    assert pg.evaluate("window.__store.get('users/u_x1').staffTitle") == ''
+    pg.locator('.item:has-text("X One") button:has-text("Delete")').click()
+    pg.wait_for_selector('.modal >> text=has 2 roles')
+    pg.click('.modal button:has-text("Remove Administrator")')
+    pg.wait_for_selector('text=X One is now: Senior of Academic.')
     x1 = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('users/u_x1')))")
     assert x1['role'] == 'senior' and x1['staffTitle'] == '' and x1['sectionId'] == 'academic', x1
+    # a single role goes straight to the warning
     pg.locator('.item:has-text("X Two") button:has-text("Delete")').click()
-    pg.click('.modal button:has-text("Delete account")')
     pg.wait_for_selector('.modal .warnbox:has-text("This is an administrator account.")')
     pg.wait_for_selector('.modal >> text=Academic will have no senior instructor.')
     pg.click('.modal button:has-text("Delete account")')

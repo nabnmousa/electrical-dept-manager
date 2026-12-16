@@ -257,13 +257,65 @@ export async function removeAccountOps(u) {
   return ops;
 }
 
-// Delete any account but your own (admins only), after a clear warning.
-export async function deleteAccount(u) {
+// The roles an account holds. Each can be removed on its own when there are two or more.
+function rolesOf(u) {
+  const sec = (id) => sectionName(id);
+  const r = [];
+  if (u.role === 'admin') {
+    r.push({ label: 'Administrator', upd: { role: u.sectionId ? 'senior' : u.staffTitle ? 'staff' : 'instructor', ...(u.sectionId ? { staffTitle: '' } : {}) } });
+    if (u.sectionId) r.push({ label: `Senior of ${sec(u.sectionId)}`, upd: { sectionId: '' }, unlead: true });
+    if (u.staffTitle) r.push({ label: u.staffTitle, upd: { staffTitle: '' } });
+  } else if (u.role === 'senior') {
+    r.push({ label: `Senior of ${sec(u.sectionId)}`, upd: { role: 'instructor' }, unlead: true });
+  } else if (u.role === 'staff') {
+    r.push({ label: u.staffTitle || 'Staff', upd: { role: 'instructor', staffTitle: '' } });
+  } else {
+    r.push({ label: 'Instructor', upd: {} });
+  }
+  if (u.instructorId && u.role !== 'instructor') {
+    r.push({ label: `Teaches as ${instructor(u.instructorId)?.name || u.instructorId}`, upd: { instructorId: '' } });
+  }
+  return r;
+}
+const describe = (u) => (u.role === 'senior' ? `Senior of ${sectionName(u.sectionId)}` : roleLabel(u))
+  + (u.instructorId && u.role !== 'instructor' ? ` · teaches as ${instructor(u.instructorId)?.name || u.instructorId}` : '');
+
+// Delete (admins only, never yourself). An account with two or more roles first asks what to remove:
+// one of the roles, or the whole account. Deleting the whole account always shows a warning.
+export function deleteAccount(u) {
   if (u.id === S.user.uid) return;
+  const roles = rolesOf(u);
+  if (roles.length < 2) { warnDelete(u); return; }
+  const after = (r) => ({ ...u, ...r.upd });
+  modal('Delete what?', h('div', { class: 'stack' },
+    h('p', null, h('b', null, u.name || u.email), ` has ${roles.length} roles: ${describe(u)}.`),
+    h('p', { class: 'small muted' }, 'Remove one role and keep the account, or delete the whole account.'),
+    h('div', { class: 'list' }, roles.map((r) => h('div', { class: 'item' },
+      h('div', { class: 'grow' }, h('b', null, r.label), h('div', { class: 'tiny muted' }, `Keeps: ${describe(after(r))}`)),
+      h('button', { class: 'small danger', onclick: (e) => busy(e.target, async () => {
+        if (!confirm(`Remove "${r.label}" from ${u.name || u.email}? They will be: ${describe(after(r))}.`)) return;
+        const ops = [{ op: 'update', path: `users/${u.id}`, data: r.upd }, { op: 'delete', path: `invites/${u.email}` }];
+        if (r.unlead) {
+          const led = await db.list('sections', [['seniorEmail', '==', u.email]]);
+          for (const x of led) ops.push({ op: 'update', path: `sections/${x.id}`, data: { seniorEmail: '', seniorName: '' } });
+        }
+        await db.batch(ops);
+        await loadCore();
+        document.querySelector('.modal-wrap')?.remove();
+        toast(`${u.name || u.email} is now: ${describe(after(r))}.`);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      }) }, `Remove ${r.label}`))))),
+  [
+    { label: 'Cancel' },
+    { label: 'Delete whole account', class: 'danger', onClick: () => { warnDelete(u); } },
+  ]);
+}
+
+async function warnDelete(u) {
   const led = u.email ? await db.list('sections', [['seniorEmail', '==', u.email]]) : [];
   modal('Delete account?', h('div', { class: 'stack' },
     h('div', { class: 'warnbox' },
-      h('b', null, `⚠ ${u.name || u.email} (${u.email})`), h('br'), roleLabel(u),
+      h('b', null, `⚠ ${u.name || u.email} (${u.email})`), h('br'), describe(u),
       u.role === 'admin' ? h('div', null, 'This is an administrator account.') : null),
     h('ul', { class: 'small' },
       h('li', null, 'They lose access to the app at once.'),

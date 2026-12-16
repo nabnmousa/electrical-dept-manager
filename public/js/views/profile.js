@@ -1,5 +1,5 @@
 import * as db from '../db.js';
-import { h, mount, busy, toast, modal } from '../util.js';
+import { h, mount, busy, toast } from '../util.js';
 import { S, sectionName, instructor, loadCore, roleLabel, isAdmin } from '../state.js';
 import { MAX_ADMINS } from '../config.js';
 import { inviteForm, editUser, shareInvite, deleteAccount } from './people.js';
@@ -47,7 +47,7 @@ async function adminsCard() {
         h('div', { class: 'grow' }, h('b', null, u.name || u.email), u.id === S.user.uid ? h('span', { class: 'small muted' }, ' (you)') : null,
           h('div', { class: 'small' }, roleLabel(u)), h('div', { class: 'tiny muted' }, u.email)),
         h('button', { class: 'small', onclick: () => editUser(u) }, u.id === S.user.uid ? 'My second role' : 'Edit'),
-        u.id === S.user.uid ? null : h('button', { class: 'small danger', onclick: () => removeAdmin(u) }, 'Delete'))),
+        u.id === S.user.uid ? null : h('button', { class: 'small danger', onclick: () => deleteAccount(u) }, 'Delete'))),
       waiting.map((v) => h('div', { class: 'item' },
         h('div', { class: 'grow' }, h('b', null, v.name || v.id), h('div', { class: 'small' }, roleLabel(v)), h('div', { class: 'tiny muted' }, v.id)),
         h('span', { class: 'badge warn' }, 'Invited'),
@@ -58,30 +58,4 @@ async function adminsCard() {
           toast('Invitation cancelled.');
           window.dispatchEvent(new HashChangeEvent('hashchange'));
         } }, 'Cancel')))));
-}
-
-// The role an administrator keeps when only the admin role is taken away.
-function fallbackRole(u) {
-  if (u.sectionId) return 'senior';
-  if (u.staffTitle) return 'staff';
-  return 'instructor';
-}
-
-// Delete another administrator: either keep their account with a lower role, or remove their access entirely.
-function removeAdmin(u) {
-  const keep = fallbackRole(u);
-  const keepLabel = keep === 'senior' ? `senior of ${sectionName(u.sectionId)}` : keep === 'staff' ? `staff (${u.staffTitle})` : 'instructor';
-  const done = (msg) => { toast(msg); window.dispatchEvent(new HashChangeEvent('hashchange')); };
-  modal(`Delete administrator?`, h('div', { class: 'stack' },
-    h('p', null, h('b', null, u.name || u.email), ' will no longer be an administrator.'),
-    h('p', { class: 'small muted' }, `"Keep as ${keepLabel}" keeps the account with that role. "Delete account" removes it completely; they can only come back with a new invitation.`)),
-  [
-    { label: `Keep as ${keepLabel}`, onClick: async () => {
-      const upd = { role: keep };
-      if (keep !== 'staff') upd.staffTitle = '';
-      await db.batch([{ op: 'update', path: `users/${u.id}`, data: upd }, { op: 'delete', path: `invites/${u.email}` }]);
-      done(`${u.name || u.email} is now ${keepLabel}.`);
-    } },
-    { label: 'Delete account', class: 'danger', onClick: () => { deleteAccount(u); } },
-  ]);
 }
