@@ -229,6 +229,11 @@ export async function renderAssistant(main) {
       status.textContent = 'Reading the data…';
       const ctx = await buildContext(chat.range);
       status.textContent = 'Thinking…';
+      const slow = [
+        setTimeout(() => { if (answer.text === '…') status.textContent = 'Still thinking… Gemini reads all the data first, this can take up to a minute.'; }, 12000),
+        setTimeout(() => { if (answer.text === '…') status.textContent = 'Almost there… big reports take longest.'; }, 40000),
+      ];
+      try {
       const prompt = encode(q, ctx);
       // Try the chosen model, then the fallbacks when one is busy, out of free quota or retired.
       let text, lastErr;
@@ -248,6 +253,7 @@ export async function renderAssistant(main) {
         }
       }
       if (text === undefined) throw lastErr;
+      } finally { slow.forEach(clearTimeout); }
       answer.text = decode(text, ctx.names);
       chat.history.push({ role: 'user', parts: [{ text: prompt }] }, { role: 'model', parts: [{ text }] });
       if (chat.history.length > 16) chat.history.splice(0, chat.history.length - 16);
