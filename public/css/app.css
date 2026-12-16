@@ -45,6 +45,7 @@ button:hover, .btn:hover { border-color: var(--brand); }
 button:disabled, .btn.disabled { opacity: .5; cursor: not-allowed; pointer-events: none; }
 button.primary, .btn.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
 button.danger { color: var(--bad); border-color: #f1b5b0; }
+.warnbox { background: #fdecea; border: 1px solid #f1b5b0; border-radius: 8px; padding: 10px 12px; color: var(--bad); }
 button.ghost, .btn.ghost { background: transparent; }
 button.small, .btn.small { padding: .25rem .55rem; font-size: .8rem; }
 button.wide { width: 100%; justify-content: center; padding: .65rem; }

@@ -2,7 +2,7 @@ import * as db from '../db.js';
 import { h, mount, busy, toast, modal } from '../util.js';
 import { S, sectionName, instructor, loadCore, roleLabel, isAdmin } from '../state.js';
 import { MAX_ADMINS } from '../config.js';
-import { inviteForm, editUser, shareInvite, removeAccountOps } from './people.js';
+import { inviteForm, editUser, shareInvite, deleteAccount } from './people.js';
 
 export async function renderProfile(main) {
   const name = h('input', { value: S.me.name || '' });
@@ -72,9 +72,9 @@ function removeAdmin(u) {
   const keep = fallbackRole(u);
   const keepLabel = keep === 'senior' ? `senior of ${sectionName(u.sectionId)}` : keep === 'staff' ? `staff (${u.staffTitle})` : 'instructor';
   const done = (msg) => { toast(msg); window.dispatchEvent(new HashChangeEvent('hashchange')); };
-  modal(`Delete administrator`, h('div', { class: 'stack' },
+  modal(`Delete administrator?`, h('div', { class: 'stack' },
     h('p', null, h('b', null, u.name || u.email), ' will no longer be an administrator.'),
-    h('p', { class: 'small muted' }, `"Keep as ${keepLabel}" keeps the account with that role. "Remove access" deletes the account; they can only come back with a new invitation.`)),
+    h('p', { class: 'small muted' }, `"Keep as ${keepLabel}" keeps the account with that role. "Delete account" removes it completely; they can only come back with a new invitation.`)),
   [
     { label: `Keep as ${keepLabel}`, onClick: async () => {
       const upd = { role: keep };
@@ -82,11 +82,6 @@ function removeAdmin(u) {
       await db.batch([{ op: 'update', path: `users/${u.id}`, data: upd }, { op: 'delete', path: `invites/${u.email}` }]);
       done(`${u.name || u.email} is now ${keepLabel}.`);
     } },
-    { label: 'Remove access', class: 'danger', onClick: async () => {
-      if (!confirm(`Remove ${u.email}'s access completely?`)) return false;
-      await db.batch(await removeAccountOps(u));
-      await loadCore();
-      done(`${u.name || u.email} was removed.`);
-    } },
+    { label: 'Delete account', class: 'danger', onClick: () => { deleteAccount(u); } },
   ]);
 }
