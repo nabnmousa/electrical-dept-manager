@@ -233,26 +233,26 @@ export async function renderAssistant(main) {
         setTimeout(() => { if (answer.text === '…') status.textContent = 'Still thinking… Gemini reads all the data first, this can take up to a minute.'; }, 12000),
         setTimeout(() => { if (answer.text === '…') status.textContent = 'Almost there… big reports take longest.'; }, 40000),
       ];
-      try {
       const prompt = encode(q, ctx);
       // Try the chosen model, then the fallbacks when one is busy, out of free quota or retired.
       let text, lastErr;
-      for (const model of aiModels()) {
-        try {
-          text = await db.askAI({
-            model, system: SYSTEM(ctx.text), history: chat.history, prompt, appCheck: appCheckSetting(),
-            onChunk: (t) => { answer.text = decode(t, ctx.names); mount(live, renderMarkdown(answer.text, 'STC report')); },
-          });
-          answer.model = model;
-          break;
-        } catch (e) {
-          lastErr = e;
-          if (!canFallBack(e)) throw e;
-          console.warn(`Gemini model ${model} unavailable, trying the next one.`, e);
-          status.textContent = 'That model is busy, trying another…';
+      try {
+        for (const model of aiModels()) {
+          try {
+            text = await db.askAI({
+              model, system: SYSTEM(ctx.text), history: chat.history, prompt, appCheck: appCheckSetting(),
+              onChunk: (t) => { answer.text = decode(t, ctx.names); mount(live, renderMarkdown(answer.text, 'STC report')); },
+            });
+            answer.model = model;
+            break;
+          } catch (e) {
+            lastErr = e;
+            if (!canFallBack(e)) throw e;
+            console.warn(`Gemini model ${model} unavailable, trying the next one.`, e);
+            status.textContent = 'That model is busy, trying another…';
+          }
         }
-      }
-      if (text === undefined) throw lastErr;
+        if (text === undefined) throw lastErr;
       } finally { slow.forEach(clearTimeout); }
       answer.text = decode(text, ctx.names);
       chat.history.push({ role: 'user', parts: [{ text: prompt }] }, { role: 'model', parts: [{ text }] });
