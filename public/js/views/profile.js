@@ -1,6 +1,8 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast } from '../util.js';
-import { S, sectionName, instructor, loadCore, roleLabel } from '../state.js';
+import { S, sectionName, instructor, loadCore, roleLabel, isAdmin } from '../state.js';
+import { MAX_ADMINS } from '../config.js';
+import { inviteForm, editUser, shareInvite } from './people.js';
 
 export async function renderProfile(main) {
   const name = h('input', { value: S.me.name || '' });
@@ -26,5 +28,27 @@ export async function renderProfile(main) {
     h('div', { class: 'row' },
       h('button', { onclick: async () => { await db.resetPassword(S.user.email); toast('We emailed you a link to change your password.'); } }, 'Change password'),
       h('button', { class: 'danger', onclick: () => db.signOut() }, 'Sign out')),
-    h('p', { class: 'small muted' }, 'Tip: on your phone, open the browser menu and choose "Add to Home screen" to install the app.'));
+    h('p', { class: 'small muted' }, 'Tip: on your phone, open the browser menu and choose "Add to Home screen" to install the app.'),
+    isAdmin() ? await adminsCard() : null);
+}
+
+// Administrators (up to MAX_ADMINS). Each can also lead a section (senior) and/or hold a job title (e.g. Registrar).
+async function adminsCard() {
+  const [users, invites] = await Promise.all([db.list('users'), db.list('invites')]);
+  const admins = users.filter((u) => u.role === 'admin').sort((a, b) => (a.id === S.user.uid ? -1 : b.id === S.user.uid ? 1 : String(a.name).localeCompare(String(b.name))));
+  const waiting = invites.filter((i) => i.role === 'admin' && !users.some((u) => u.email === i.id));
+  const n = admins.length + waiting.length;
+  return h('div', null,
+    h('div', { class: 'row between' }, h('h3', null, `Administrators (${n} of ${MAX_ADMINS})`),
+      n < MAX_ADMINS ? h('button', { class: 'primary', onclick: () => inviteForm({ role: 'admin', sectionId: '' }) }, '+ Add administrator') : null),
+    h('p', { class: 'small muted' }, 'An administrator can also play a second role: senior instructor of a section and/or a job title such as Registrar or Principal. Tap Edit to set it.'),
+    h('div', { class: 'list' },
+      admins.map((u) => h('div', { class: 'item' },
+        h('div', { class: 'grow' }, h('b', null, u.name || u.email), u.id === S.user.uid ? h('span', { class: 'small muted' }, ' (you)') : null,
+          h('div', { class: 'small' }, roleLabel(u)), h('div', { class: 'tiny muted' }, u.email)),
+        h('button', { class: 'small', onclick: () => editUser(u) }, u.id === S.user.uid ? 'My second role' : 'Edit'))),
+      waiting.map((v) => h('div', { class: 'item' },
+        h('div', { class: 'grow' }, h('b', null, v.name || v.id), h('div', { class: 'small' }, roleLabel(v)), h('div', { class: 'tiny muted' }, v.id)),
+        h('span', { class: 'badge warn' }, 'Invited'),
+        h('button', { class: 'small', onclick: () => shareInvite(v) }, 'Send invitation message')))));
 }

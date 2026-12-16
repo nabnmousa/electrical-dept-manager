@@ -248,7 +248,7 @@ function editInstructor(i) {
   ].filter(Boolean));
 }
 
-function editUser(u) {
+export function editUser(u) {
   const self = u.id === S.user.uid;
   const role = roleSelect(u.role);
   if (self) role.disabled = true;
