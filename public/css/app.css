@@ -186,3 +186,4 @@ tr.clickable:hover td { background: var(--brand-2); }
 .aitable .scroll { width: 100%; }
 .aiinput { display: flex; gap: .5rem; align-items: flex-end; position: sticky; bottom: 0; background: var(--bg); padding: .4rem 0; }
 .aiinput textarea { flex: 1; resize: vertical; }
+p.good { color: #15803d; } p.bad { color: var(--bad); }

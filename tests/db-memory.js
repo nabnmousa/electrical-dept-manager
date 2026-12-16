@@ -63,6 +63,7 @@ export const ts = (d) => new TS(d);
 export function toDate(v) { if (!v) return null; if (v instanceof TS) return v.d; if (v instanceof Date) return v; return new Date(v); }
 
 // Fake AI: records what would be sent, answers with a small table built from the context.
+export async function testAppCheck() { return window.__appCheckError || ''; }
 export async function askAI({ model, system, history = [], prompt, appCheck, onChunk }) {
   window.__asked = [...(window.__asked || []), model];
   window.__lastAsk = { model, system, history: [...history], prompt, appCheck };

@@ -88,14 +88,28 @@ export function toDate(v) {
 // ---------- AI assistant (Firebase AI Logic, Gemini Developer API free tier) ----------
 // Loaded only when someone asks a question. history: [{ role: 'user'|'model', parts: [{ text }] }]
 // appCheck: { provider: 'enterprise'|'v3'|'off', key }. App Check can be started only once per page.
-let appCheckOn = false;
-export async function askAI({ model, system, history = [], prompt, appCheck = {}, onChunk }) {
-  if (appCheck.key && appCheck.provider !== 'off' && !appCheckOn) {
-    const ac = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js');
+let appCheckInst = null;
+async function startAppCheck(appCheck = {}) {
+  if (!appCheck.key || appCheck.provider === 'off') return null;
+  const ac = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js');
+  if (!appCheckInst) {
     const provider = appCheck.provider === 'v3' ? new ac.ReCaptchaV3Provider(appCheck.key) : new ac.ReCaptchaEnterpriseProvider(appCheck.key);
-    ac.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
-    appCheckOn = true;
+    appCheckInst = ac.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
   }
+  // Get a token first, so an App Check problem shows App Check's own error code (not just Gemini's 401).
+  try { await ac.getToken(appCheckInst, false); } catch (e) {
+    const err = new Error(`App Check token failed (${e?.code || 'no code'}): ${e?.message || e}`);
+    err.code = e?.code || 'appCheck/unknown';
+    throw err;
+  }
+  return appCheckInst;
+}
+// Admin page: "Test App Check". Returns '' when a token was obtained, else the error text.
+export async function testAppCheck(appCheck) {
+  try { await startAppCheck(appCheck); return appCheck.key && appCheck.provider !== 'off' ? '' : 'App Check is off.'; } catch (e) { return String(e.message || e); }
+}
+export async function askAI({ model, system, history = [], prompt, appCheck = {}, onChunk }) {
+  await startAppCheck(appCheck);
   const { getAI, getGenerativeModel, GoogleAIBackend } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-ai.js');
   const ai = getAI(app, { backend: new GoogleAIBackend() });
   const m = getGenerativeModel(ai, { model, systemInstruction: system, generationConfig: { temperature: 0.2 } });

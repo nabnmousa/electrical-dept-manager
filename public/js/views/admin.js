@@ -88,6 +88,14 @@ function aiSettings() {
   const key = h('input', { value: ac.key, placeholder: 'Site key registered in App Check' });
   const keyLabel = h('label', { hidden: ac.provider === 'off' }, 'Site key', key);
   prov.addEventListener('change', () => { keyLabel.hidden = prov.value === 'off'; });
+  const result = h('p', { class: 'small' });
+  const test = h('button', { class: 'small' }, 'Test App Check');
+  test.addEventListener('click', () => busy(test, async () => {
+    result.textContent = 'Testing…'; result.className = 'small muted';
+    const err = await db.testAppCheck({ provider: prov.value, key: key.value.trim() });
+    result.className = err ? 'small bad' : 'small good';
+    result.textContent = err ? `✗ ${err}` : '✓ App Check works: this device got a token.';
+  }));
   const b = h('button', { class: 'small' }, 'Save');
   b.addEventListener('click', () => busy(b, async () => {
     await db.set('meta/settings', {
@@ -104,7 +112,7 @@ function aiSettings() {
     h('label', null, 'App Check', prov,
       h('span', { class: 'small muted' }, 'Must match Firebase console → App Check → this web app. The key\'s allowed domains must include nabnmousa.github.io.')),
     keyLabel,
-    h('div', null, b));
+    h('div', { class: 'row' }, b, test), result);
 }
 
 function renameSection(s) {
