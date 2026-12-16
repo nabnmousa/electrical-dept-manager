@@ -1,6 +1,7 @@
 import * as db from '../db.js';
 import { h, mount, beirut, busy, toast, fmtDate, dayStart, toMin, DAY_NAMES } from '../util.js';
 import { S, myInstructorId, period, slotOpen, slotsOn, instructorName } from '../state.js';
+import { exportSchedules } from './schedules.js';
 
 export async function renderToday(main) {
   const me = myInstructorId();
@@ -42,7 +43,9 @@ export async function renderToday(main) {
 
     mount(body, todayCards,
       h('p', { class: 'muted small' }, 'Press "Start session" when you begin teaching (from 10 minutes before the period). Taking attendance is available from the same time.'),
-      h('h3', null, 'My week'), weekGrid(me));
+      h('div', { class: 'row between' }, h('h3', null, 'My week'),
+        h('button', { class: 'small', onclick: (e) => busy(e.currentTarget, () => exportSchedules('instructors', [me], `My timetable.xlsx`)) }, 'Download')),
+      weekGrid(me));
   };
 
   const unsub = db.watch('checkins', [['date', '==', b.date], ['instructorId', '==', me]], (rows) => {

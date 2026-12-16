@@ -131,3 +131,35 @@ tr.dim td { color: #9aa3b0; }
   .nav a span:last-child { font-size: .85rem; }
   .grid { grid-template-columns: 1fr; }
 }
+
+/* instructor periods on the live board */
+.pstrip { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .35rem; }
+.pchip { font-size: .76rem; padding: .12rem .5rem; border-radius: 6px; border: 1px solid var(--line); background: var(--idle-bg); color: var(--idle); white-space: nowrap; }
+.pchip.ok { background: var(--ok-bg); color: var(--ok); border-color: #b7dfc3; }
+.pchip.warn { background: var(--warn-bg); color: var(--warn); border-color: #f2d49b; }
+.pchip.bad { background: var(--bad-bg); color: var(--bad); border-color: #f1b5b0; }
+.pchip.miss { background: #fff; color: var(--warn); border-style: dashed; }
+.pmark { font-weight: 600; }
+
+/* schedules */
+table.tt td.clash { background: #fde8e7; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover td { background: var(--brand-2); }
+
+/* daily report */
+.seg { display: inline-flex; border: 1px solid #cfd5df; border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: .3rem .6rem; font-size: .82rem; }
+.seg button + button { border-left: 1px solid #cfd5df; }
+.seg button.on.P { background: var(--ok-bg); color: var(--ok); font-weight: 700; }
+.seg button.on.S { background: var(--warn-bg); color: var(--warn); font-weight: 700; }
+.seg button.on.U { background: var(--bad-bg); color: var(--bad); font-weight: 700; }
+.sess { display: grid; grid-template-columns: 4.2rem 1fr auto; gap: .3rem .6rem; align-items: center; }
+.sess .extra { grid-column: 2 / 4; display: flex; gap: .4rem; flex-wrap: wrap; }
+.sess .extra > * { flex: 1 1 10rem; }
+
+@media print {
+  .top, .nav, .noprint, .page-head button, .row.wrap button, #toasts { display: none !important; }
+  .main { padding: 0; max-width: none; }
+  .scroll { overflow: visible; border: 0; }
+  body { background: #fff; }
+}

@@ -80,7 +80,8 @@ function courseGrid(courses, checkins, b) {
         h('div', null, `Period ${slot.period} · ${st.period.start}–${st.period.end} · `, h('b', null, slot.room || '—')),
         h('div', { class: 'row' },
           h('span', null, instructorName(slot.instructorId, slot.instructor)),
-          st.checkin?.at ? h('span', { class: 'muted small' }, ` checked in ${timeOf(st.checkin.at)}`) : null)) : null,
+          st.checkin?.status === 'P' && st.checkin?.at ? h('span', { class: 'muted small' }, ` checked in ${timeOf(st.checkin.at)}`) : null,
+          st.checkin?.replacementId ? h('span', { class: 'small' }, ` · replaced by ${instructorName(st.checkin.replacementId)}`) : null)) : null,
       nx ? h('div', { class: 'next muted small', dir: 'auto' }, `Next: P${nx.period} ${np?.start || ''} · ${nx.subject} · ${instructorName(nx.instructorId, nx.instructor)}`) : null,
       h('div', { class: 'row wrap actions' },
         ins ? waBtn(ins.phone, `Hello ${ins.name}, about ${c.code} period ${slot.period}:`, `Message ${ins.name.split(' ')[0]}`) : null,
@@ -94,21 +95,22 @@ function instructorList(courses, checkins, b) {
   const codes = new Set(courses.map((c) => c.code));
   const rows = S.instructors.map((ins) => {
     const mine = S.courses.filter((c) => codes.has(c.code))
-      .flatMap((c) => slotsOn(c, b.weekday).filter((s) => s.instructorId === ins.id).map((s) => ({ ...s, c })));
+      .flatMap((c) => slotsOn(c, b.weekday).filter((s) => s.instructorId === ins.id).map((s) => ({ ...s, c })))
+      .sort((x, y) => x.period - y.period);
     if (!mine.length) return null;
     const cur = mine.find((s) => { const p = period(s.period); return p && b.minutes >= toMin(p.start) && b.minutes < toMin(p.end); });
-    const next = mine.filter((s) => { const p = period(s.period); return p && toMin(p.start) > b.minutes; }).sort((x, y) => x.period - y.period)[0];
+    const next = mine.find((s) => { const p = period(s.period); return p && toMin(p.start) > b.minutes; });
     let state = 'idle';
     let text = next ? `Free · next P${next.period} ${next.c.code} (${next.room})` : 'Done for today';
     if (cur) {
       const ck = checkins[`${b.date}_${cur.c.code}_${cur.period}`];
       const p = period(cur.period);
       if (ck?.status === 'P') { state = 'ok'; text = `Teaching ${cur.c.code} in ${cur.room} · checked in ${timeOf(ck.at)}`; }
-      else if (ck) { state = 'bad'; text = `Marked ${ck.status === 'S' ? 'authorized absence' : 'unauthorized absence'} for ${cur.c.code}`; }
+      else if (ck) { state = 'bad'; text = `Marked ${ck.status === 'S' ? 'authorized absence' : 'unauthorized absence'} for ${cur.c.code}${ck.replacementId ? ` · replaced by ${instructorName(ck.replacementId)}` : ''}`; }
       else if (b.minutes >= toMin(p.start) + 10) { state = 'bad'; text = `Should be in ${cur.c.code} (${cur.room}) — not checked in`; }
       else { state = 'warn'; text = `Starting ${cur.c.code} in ${cur.room}`; }
     }
-    return { ins, state, text, n: mine.length };
+    return { ins, state, text, mine };
   }).filter(Boolean);
   if (!rows.length) return h('div', { class: 'card' }, 'No instructor has sessions today.');
   const order = { bad: 0, warn: 1, ok: 2, idle: 3 };
@@ -116,8 +118,24 @@ function instructorList(courses, checkins, b) {
   return h('div', { class: 'list' }, rows.map((r) =>
     h('div', { class: `item ${r.state}` },
       h('span', { class: `dot ${r.state}` }),
-      h('div', { class: 'grow' }, h('b', null, r.ins.name), h('div', { class: 'small muted' }, r.text, ` · ${r.n} session(s) today`)),
+      h('div', { class: 'grow' }, h('b', null, r.ins.name), h('div', { class: 'small muted' }, r.text, ` · ${r.mine.length} period(s) today`),
+        h('div', { class: 'pstrip' }, r.mine.map((s) => periodChip(s, checkins, b)))),
       waBtn(r.ins.phone, `Hello ${r.ins.name},`))));
+}
+
+// One of today's periods for an instructor: P3 · EE · room, coloured by what happened.
+function periodChip(s, checkins, b) {
+  const p = period(s.period);
+  const ck = checkins[`${b.date}_${s.c.code}_${s.period}`];
+  const started = p && b.minutes >= toMin(p.start);
+  const over = p && b.minutes >= toMin(p.end);
+  let kind = 'idle'; let mark = '';
+  if (ck?.status === 'P') { kind = 'ok'; mark = '✓'; }
+  else if (ck) { kind = 'bad'; mark = ck.status + (ck.replacementId ? ` → ${instructorName(ck.replacementId).split(' ')[0]}` : ''); }
+  else if (started && !over) { kind = b.minutes >= toMin(p.start) + 10 ? 'bad' : 'warn'; mark = 'now'; }
+  else if (over) { kind = 'miss'; mark = 'no check-in'; }
+  return h('span', { class: `pchip ${kind}`, title: `${p ? `${p.start}–${p.end} · ` : ''}${s.subject}`, dir: 'auto' },
+    h('b', null, `P${s.period}`), ` ${s.c.code}${s.room ? ' · ' + s.room : ''}`, mark ? h('span', { class: 'pmark' }, ` ${mark}`) : null);
 }
 
 function timeOf(v) {

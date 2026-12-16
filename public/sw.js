@@ -1,5 +1,5 @@
 // Minimal offline support: the app shell is cached; data sync is handled by Firestore's own offline cache.
-const VERSION = 'stc-v1';
+const VERSION = 'stc-v2';
 const SHELL = ['./', './index.html', './css/app.css', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (e) => {

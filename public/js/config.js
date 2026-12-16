@@ -9,6 +9,7 @@ export const firebaseConfig = {
 };
 
 export const APP_NAME = 'STC Management';
+export const CENTRE_NAME = 'SIBLIN TRAINING CENTER'; // printed on the daily situation report
 export const TIME_ZONE = 'Asia/Beirut';
 export const COUNTRY_CODE = '961'; // used to build WhatsApp links from local numbers
 
@@ -37,3 +38,10 @@ export const CODES = {
   S: { label: 'Authorized absence', short: 'S' },
   U: { label: 'Unauthorized absence', short: 'U' },
 };
+
+// Administrative staff (accounts with role "staff"). They can see the whole centre but not change it.
+export const STAFF_TITLES = ['Principal', 'Admin officer', 'Registrar', 'Student counselor', 'Secretary', 'Clerk'];
+
+// ExcelJS writes styled workbooks (borders, merged cells) for the daily report and timetables.
+// Loaded only when someone downloads one.
+export const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';

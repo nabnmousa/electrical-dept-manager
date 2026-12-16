@@ -8,7 +8,9 @@ A free web app for **STC**, a Lebanese TVET vocational training centre. The owne
 - a **live board** showing what every course and instructor is doing right now, with WhatsApp buttons;
 - **trainee attendance** with the codes **P** (present), **S** (authorized absence) and **U** (unauthorized absence);
 - **instructor attendance** through check-ins;
-- **reports** (monthly and annual trainee attendance, instructor attendance, section summary), exported to Excel.
+- **reports** (monthly and annual trainee attendance, instructor attendance, section summary), exported to Excel;
+- **schedules** by instructor, course and room, each exportable to Excel (one or all at once);
+- the **daily situation report (DSR)** of each section: Staff DSR and Trainees DSR sheets in one Excel file.
 
 The interface is **English only**. Time is always **Asia/Beirut**.
 
@@ -18,7 +20,7 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 
 ## Hard constraints
 - **Everything must stay free.** Spark plan, so there are **no Cloud Functions** and no server code, and no paid services.
-- **No build step.** The site is plain ES modules in `public/`. Firebase JS SDK 11.10.0 loads from `https://www.gstatic.com/firebasejs/11.10.0/...` and SheetJS 0.20.3 from `https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs` (SheetJS loads lazily, in `js/xl.js`).
+- **No build step.** The site is plain ES modules in `public/`. Firebase JS SDK 11.10.0 loads from `https://www.gstatic.com/firebasejs/11.10.0/...` and SheetJS 0.20.3 from `https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs` (SheetJS loads lazily, in `js/xl.js`). ExcelJS 4.4.0 loads lazily from `https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js` (`js/xls.js`) for styled files (DSR, timetables): SheetJS community edition can't write borders or fonts.
 - **The repository is public.** Never commit real trainee lists, the timetable workbook (`STC_Timetable_2026-2027.xlsx` holds staff names) or any personal data. Data lives only in Firestore.
 - **Free-tier reads:** the daily limit is 50,000 reads and 20,000 writes. Each course document embeds its weekly timetable (`slots` array) so a login costs about 60 reads. Don't split slots into their own collection.
 - **Avoid queries that need composite indexes.** Use equality-only queries, or a range on a single field, and filter or sort on the client.
@@ -38,28 +40,32 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 | `js/util.js` | `h()` DOM helper, modal/toast/busy, Beirut time helpers (`beirut()`, `dayStart()`, `weekdayOf()`), WhatsApp links (`waLink`, country code 961) |
 | `js/state.js` | cached state `S` (me, sections, courses, instructors, settings), role helpers, `liveStatus()` |
 | `js/timetable.js` | parser for the STC timetable workbook (sheets "Courses" and "Index") |
-| `js/xl.js` | lazy SheetJS loader, read workbook, `download()` an .xlsx |
-| `js/app.js` | hash router (`#/board`, `#/today`, `#/courses`, `#/course/CODE`, `#/attendance/CODE/DATE[/PERIOD]`, `#/reports`, `#/people`, `#/admin`, `#/profile`, `#/join/EMAIL` when signed out) |
-| `js/views/*.js` | one file per screen: auth (sign in, join, onboarding), board, today (My sessions + `weekGrid`), attendance, courses (course page, timetable editing, trainee import), people (invites, accounts, instructor phones), admin (sections, timetable import), reports, profile |
+| `js/xl.js` | lazy SheetJS loader, read workbook, `download()` an .xlsx (plain reports) |
+| `js/xls.js` | lazy ExcelJS loader and helpers (`put`, `border`, `sheetName`, `saveBlob`, `shareFile` = phone share sheet) |
+| `js/app.js` | hash router (`#/board`, `#/today`, `#/schedules`, `#/daily[/DATE]`, `#/courses`, `#/course/CODE`, `#/attendance/CODE/DATE[/PERIOD]`, `#/reports`, `#/people`, `#/admin`, `#/profile`, `#/join/EMAIL` when signed out) |
+| `js/views/*.js` | one file per screen: auth (sign in, join, onboarding), board (courses + instructors with today's periods), today (My sessions + `weekGrid`), schedules (by instructor/course/room + Excel export), daily (DSR), attendance, courses (course page, timetable editing, trainee import), people (invites, accounts, add instructors), admin (sections, timetable import, DSR recipients), reports, profile |
 
 ## Roles and permissions (enforced in `firestore.rules`)
 - **admin**: the whole centre. The first account to sign up becomes admin through `meta/bootstrap`, which happens once.
 - **senior**: manages one section (`users.sectionId`). Seniors can create and edit that section's courses and timetable, manage its trainees, edit attendance on any day, invite **instructors** only, and see reports.
+- **staff**: administrative staff (`users.staffTitle`: Principal, Admin officer, Registrar, Student counselor, Secretary, Clerk). Only the admin invites them. They **read** the whole centre (board, schedules, daily reports of every section, reports, trainees and attendance) but change nothing.
 - **instructor**: linked to a timetable name (`users.instructorId`). Instructors can see the trainees of courses they teach (`courses.instructorIds`), check in, and write attendance **only on the same Beirut day** (the UI also limits them to their own periods, from 10 minutes before the period starts).
+- **Any account can also teach** through `users.instructorId` ("Teaches as" in People). A senior who teaches gets *My sessions* too. Admin (any section) or a senior (own section) can add a timetable name that isn't in the workbook (People → + Add instructor, or "+ New name" in the invite form), then give it periods from a course page.
 - **Joining:** someone with no `users` doc needs an `invites/{lowercased email}` doc **and a verified email**. Their users doc must copy the invite's `role`, `sectionId` and `instructorId` exactly.
 - **The app sends no invitation emails**, because Spark can't. After saving an invite, People shows a ready-made message (WhatsApp, email or copy) with a join link `…/#/join/<email>`. Firebase sends only its own verification and password-reset emails, which often land in Spam.
 - Inviting an email that already has an account updates that account. An admin can't change their own role.
 
 ## Firestore data model
-- `meta/bootstrap {adminUid}`; `meta/settings {periods:[{period,start,end}], rooms, trackingFrom, fileName, importedAt}`
-- `users/{uid} {email(lowercase), name, role, sectionId, instructorId, phone}`
-- `invites/{email} {email, name, role, sectionId, instructorId, phone, createdBy}`
+- `meta/bootstrap {adminUid}`; `meta/settings {periods:[{period,start,end}], rooms, trackingFrom, fileName, importedAt, dsrTo}` (`dsrTo` = default email(s) for the DSR)
+- `users/{uid} {email(lowercase), name, role: admin|senior|instructor|staff, staffTitle, sectionId, instructorId, phone}`
+- `invites/{email} {email, name, role, staffTitle, sectionId, instructorId, phone, createdBy}`
 - `sections/{id} {name, order, seniorEmail, seniorName}`. Default ids: electrical, mechanical-1, mechanical-2, civil, academic, paramedical, commercial
 - `courses/{CODE} {code, name, level, sectionId, timetableSection, whatsappGroup (https://chat.whatsapp.com/...), slots:[{day 1=Mon, period, subject, instructorId, instructor, room}], instructorIds}`
 - `instructors/{slug(name)} {name, timetableSection, sectionId, phone, placeholder}`. Placeholder means a vacant name such as "Mechanical X" or "SVTI MI"
 - `trainees/{auto} {courseCode, name, code, phone, status: active|inactive}`
 - `attendance/{CODE}_{YYYY-MM-DD} {courseCode, date, dayStart(Timestamp of Beirut midnight), daily:{traineeId:P|S|U}, periods:{"3":{traineeId:P|S|U|''}}, takenBy…, updatedBy…}`. `''` in a period means "same as the day". The subcollection `log/{auto} {courseCode, by, byName, at, detail}` is the edit history.
-- `checkins/{YYYY-MM-DD}_{CODE}_{period} {date, dayStart, courseCode, period, instructorId, uid, status:P|S|U, at, markedBy?}`. P comes from the instructor's "Start session". Seniors and admins mark S or U from Reports.
+- `checkins/{YYYY-MM-DD}_{CODE}_{period} {date, dayStart, courseCode, period, instructorId, uid, status:P|S|U, at, markedBy?}`. P comes from the instructor's "Start session". Seniors and admins mark S or U from Reports or the Daily report, which also sets `replacementId`, `remark`, `markedBy`, `markedAt`. P = period completed; S/U = not completed (authorized/unauthorized).
+- `dsr/{YYYY-MM-DD}_{sectionId} {date, sectionId, situation, updatedBy…, downloadedAt, sentAt, sentBy, sentByName, sentTo}`: one per section per day. Written by the admin or that section's senior.
 
 **Rule gotchas.** List queries on `trainees`, `attendance` and `attendance/*/log` **must filter `courseCode ==`**, or the rules reject them. Attendance and check-in docs must have ids matching their fields, and `date` must equal `dateOf(dayStart)` (Beirut midnight plus 3 hours, read in UTC).
 
@@ -69,21 +75,28 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 - **Electrical courses are EE, GE, GEI and Phv.** RAC is listed as "Electronics & Electrical" in the timetable file, but it stays **Unassigned** for the admin to place (`COURSE_SECTION_OVERRIDES`). Other courses take the section suggested by the file, which the admin confirms at import.
 - Timetable: 15 courses, 420 weekly sessions, 7 periods (07:40–14:00, with a break after period 4), Monday to Thursday. The parser's session counts match the workbook's Index sheet exactly. Keep that check when you touch the parser.
 - Instructor attendance counts only from `meta/settings.trackingFrom` (set at the first import; editable on the Admin page).
+- **Daily report (DSR)** follows the centre's DSR form (`DSR.xlsx`, not in the repo). Staff DSR: situation, number of absent instructors, each absent instructor with replacement instructor(s), periods and remarks, then absentees and total trainees per course, attendance percentage, senior's signature. Trainees DSR: today's absent trainees (daily S/U, plus period-only absences as "U (P2)") and the previous school day's absentees with their final S/U state, which the senior can change from the screen.
+- **Instructor periods count as completed by default.** On the Daily report the senior marks exceptions S or U, with a replacement and a remark. Saving (or downloading/sending) writes P for started periods with no check-in; periods that haven't started are not written.
+- The app can't send email (Spark). "Send report" uses the phone's share sheet with the file attached; on a computer it downloads the file and opens a `mailto:` to attach it.
 - Reports: Present % = P / days recorded. Rows with U ≥ 10 % are highlighted. The academic year runs September to August.
 
 ## Current state (December 2026)
 - The app is deployed and working. The owner's account is the admin. Two staff invitations are waiting to be accepted. (The repository is public, so personal details belong in Firestore only, never here.)
-- Not built yet (**next phase**): subject curriculum and hours; activities and exams with weights; marks out of 20 and the cumulative evaluation summary for each trainee and subject (the senior and the subject instructor both see them).
-- Ideas mentioned but not built: broadcast messages to course groups, and email reports.
+- Built (Dec 2026, second phase): schedules + Excel export, administrative staff role, adding instructors, seniors who teach, today's periods on the live board's Instructors tab, the Daily report (DSR).
+- **Next, as the owner asked:** a **Forms** tab for forms submitted to other staff members (planned, not built: see the plan in the PR of the second phase). Then subject progress tracking against syllabi, and possibly a free AI assistant (Firebase AI Logic with the Gemini Developer API free tier works on Spark).
+- **Postponed by the owner:** grading (subject curriculum and hours; activities and exams with weights; marks out of 20 and the cumulative evaluation summary).
+- Ideas mentioned but not built: broadcast messages to course groups.
 
 ## Testing
 ```bash
 npm install                     # installs xlsx (dev only)
 npx playwright install chromium # once, if no Chrome is available
+npm install --save-dev exceljs@4.4.0 # once: the tests serve ExcelJS from node_modules
+pip install playwright openpyxl     # Python side of the e2e test
 node tests/parse.test.mjs /path/to/STC_Timetable_2026-2027.xlsx   # parser check (file not in repo)
-python3 tests/e2e.py /path/to/STC_Timetable_2026-2027.xlsx        # full click-through
+python3 tests/e2e.py [/path/to/STC_Timetable_2026-2027.xlsx]      # full click-through; without a file it builds a fake one (tests/make_timetable.py)
 ```
-`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, the join link, senior trainee import, instructor check-in and attendance, senior edits and history, every report, and the mobile layout. Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`, so review rule changes by hand.
+`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, adding an instructor, a staff (principal) invite, schedules and their Excel files, the join link, senior trainee import, instructor check-in and attendance, the board's instructor periods, senior edits and history, every report, the Daily report and its Excel file (checked with openpyxl), the principal's read-only access, and the mobile layout (no wider than 390 px). Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`, so review rule changes by hand.
 
 ## Conventions
 - Plain JS, no framework. Build DOM with `h(tag, attrs, ...children)`. Wrap async button actions in `busy(btn, fn)`. Re-render the current screen with `window.dispatchEvent(new HashChangeEvent('hashchange'))`.

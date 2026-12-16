@@ -37,7 +37,10 @@ export async function renderAdmin(main) {
       h('p', { class: 'small muted' }, 'Import the STC weekly timetable workbook (it needs the "Courses" and "Index" sheets). Re-importing replaces each course’s weekly sessions but keeps trainees, attendance, WhatsApp links and phone numbers.'),
       timetableImporter()),
 
-    h('h3', null, '3. Next steps'),
+    h('h3', null, '3. Daily report'),
+    h('div', { class: 'card' }, dsrRecipients()),
+
+    h('h3', null, '4. Next steps'),
     h('ol', { class: 'small' },
       h('li', null, 'Assign a senior instructor to each section (they receive an invitation).'),
       h('li', null, 'Seniors invite their instructors from the People page and add phone numbers.'),
@@ -52,6 +55,19 @@ function trackingFrom() {
     await loadCore(); toast('Saved.');
   }));
   return h('div', { class: 'row wrap small' }, 'Count instructor attendance from', inp, b);
+}
+
+function dsrRecipients() {
+  const inp = h('input', { type: 'email', multiple: true, value: S.settings.dsrTo || '', placeholder: 'principal@example.com, officer@example.com' });
+  const b = h('button', { class: 'small' }, 'Save');
+  b.addEventListener('click', () => busy(b, async () => {
+    await db.set('meta/settings', { dsrTo: inp.value.trim() }, true);
+    await loadCore(); toast('Saved.');
+  }));
+  return h('div', { class: 'stack' },
+    h('label', null, 'Send the daily situation report to', inp,
+      h('span', { class: 'small muted' }, 'Email address(es), separated by commas. Senior instructors see this when they send their section’s report, and can change it there.')),
+    h('div', null, b));
 }
 
 function renameSection(s) {
