@@ -1,6 +1,6 @@
 import * as db from './db.js';
 import { beirut, toMin, byName } from './util.js';
-import { EARLY_MINUTES, LATE_MINUTES } from './config.js';
+import { EARLY_MINUTES, LATE_MINUTES, AI_DEFAULT_MODEL, AI_FALLBACK_MODELS, APP_CHECK_DEFAULT } from './config.js';
 
 // Shared, cached app state (loaded once after sign-in; refreshed after edits).
 export const S = {
@@ -157,4 +157,19 @@ export function effective(code, sit) {
   if (sit === 'OFF') return null;
   if (sit === 'Riot' && code === 'U') return 'S';
   return code;
+}
+
+// ---------- AI assistant settings ----------
+// A model saved before the model list existed (aiModelChosen unset) is ignored, so the new default applies.
+export function aiModel() {
+  return (S.settings.aiModelChosen && S.settings.aiModel) || AI_DEFAULT_MODEL;
+}
+export function aiModels() {
+  const first = aiModel();
+  return [first, ...AI_FALLBACK_MODELS.filter((m) => m !== first)];
+}
+export function appCheckSetting() {
+  const provider = S.settings.appCheckProvider || APP_CHECK_DEFAULT.provider;
+  const key = S.settings.appCheckProvider ? (S.settings.appCheckKey || '') : APP_CHECK_DEFAULT.key;
+  return { provider, key };
 }

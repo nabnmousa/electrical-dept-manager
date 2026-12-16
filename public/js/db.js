@@ -87,11 +87,13 @@ export function toDate(v) {
 
 // ---------- AI assistant (Firebase AI Logic, Gemini Developer API free tier) ----------
 // Loaded only when someone asks a question. history: [{ role: 'user'|'model', parts: [{ text }] }]
+// appCheck: { provider: 'enterprise'|'v3'|'off', key }. App Check can be started only once per page.
 let appCheckOn = false;
-export async function askAI({ model, system, history = [], prompt, appCheckKey = '', onChunk }) {
-  if (appCheckKey && !appCheckOn) {
-    const { initializeAppCheck, ReCaptchaV3Provider } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js');
-    initializeAppCheck(app, { provider: new ReCaptchaV3Provider(appCheckKey), isTokenAutoRefreshEnabled: true });
+export async function askAI({ model, system, history = [], prompt, appCheck = {}, onChunk }) {
+  if (appCheck.key && appCheck.provider !== 'off' && !appCheckOn) {
+    const ac = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js');
+    const provider = appCheck.provider === 'v3' ? new ac.ReCaptchaV3Provider(appCheck.key) : new ac.ReCaptchaEnterpriseProvider(appCheck.key);
+    ac.initializeAppCheck(app, { provider, isTokenAutoRefreshEnabled: true });
     appCheckOn = true;
   }
   const { getAI, getGenerativeModel, GoogleAIBackend } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-ai.js');

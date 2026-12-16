@@ -63,9 +63,11 @@ export const ts = (d) => new TS(d);
 export function toDate(v) { if (!v) return null; if (v instanceof TS) return v.d; if (v instanceof Date) return v; return new Date(v); }
 
 // Fake AI: records what would be sent, answers with a small table built from the context.
-export async function askAI({ model, system, history = [], prompt, onChunk }) {
-  window.__lastAsk = { model, system, history: [...history], prompt };
+export async function askAI({ model, system, history = [], prompt, appCheck, onChunk }) {
+  window.__asked = [...(window.__asked || []), model];
+  window.__lastAsk = { model, system, history: [...history], prompt, appCheck };
   if (window.__aiError) throw new Error(window.__aiError);
+  if ((window.__aiBusy || []).includes(model)) throw new Error('[503] The model is overloaded due to high demand.');
   const codes = [...new Set((system.match(/\bT\d+\b/g) || []))].slice(0, 2);
   const ins = [...new Set((system.match(/\bI\d+\b/g) || []))].slice(0, 1);
   const text = `Here is the answer to: ${prompt}\n\n| Trainee | U |\n|---|---|\n${codes.map((c, i) => `| ${c} | ${i + 1} |`).join('\n')}\n\nSuggested replacement: **${ins[0] || 'none'}**.`;
