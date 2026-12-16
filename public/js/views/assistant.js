@@ -286,7 +286,7 @@ function aiError(e) {
   const m = String(e?.message || e);
   const fix = isAdmin() ? '' : ' Ask the administrator.';
   if (/api-not-enabled|not been used|disabled|SERVICE_DISABLED|AI Logic/i.test(m)) return `The assistant is not switched on yet. In the Firebase console open AI Logic, press Get started and choose the Gemini Developer API.${fix}`;
-  if (/app.?check|recaptcha/i.test(m)) return `Firebase App Check blocked the request.${isAdmin() ? ' Quick fix: Firebase console → App Check → APIs → Firebase AI Logic → Unenforce, then choose "None" under App Check on the Admin page.' : fix}`;
+  if (/app.?check|recaptcha/i.test(m)) return `Firebase App Check could not verify this device.${isAdmin() ? ' Use Admin → AI assistant → Test App Check, and check the reCAPTCHA Enterprise key (same Google Cloud project as Firebase, this domain allowed, reCAPTCHA Enterprise API enabled).' : fix}`;
   if (/not.?found|404|model/i.test(m) && /model/i.test(m)) return `The Gemini model "${aiModel()}" is not available. Choose another model on the Admin page.${fix}`;
   if (/429|quota|resource.?exhausted|rate/i.test(m)) return 'The free Gemini quota is used up for now. Try again in a minute (or tomorrow if the daily quota is reached).';
   if (/network|fetch|offline/i.test(m)) return 'No internet connection.';
