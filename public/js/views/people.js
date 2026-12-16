@@ -1,6 +1,7 @@
 import * as db from '../db.js';
-import { h, mount, busy, toast, modal, waLink, byName } from '../util.js';
-import { S, isAdmin, sectionName, instructor, loadCore } from '../state.js';
+import { h, mount, busy, toast, modal, waLink, byName, slug } from '../util.js';
+import { S, isAdmin, isSenior, sectionName, instructor, loadCore, roleLabel } from '../state.js';
+import { STAFF_TITLES } from '../config.js';
 
 export async function renderPeople(main) {
   const [invites, users] = await Promise.all([db.list('invites'), db.list('users')]);
@@ -16,8 +17,9 @@ export async function renderPeople(main) {
       h('button', { class: 'primary', onclick: () => inviteForm(null) }, '+ Invite someone')),
     h('p', { class: 'small muted' }, 'To give someone access: invite their email here, then send them the invitation message (WhatsApp or email) that opens after you save. It has a join link; they create their account with that email and confirm the verification email.'),
 
-    h('h3', null, 'Instructors (timetable names)'),
-    h('p', { class: 'small muted' }, 'Add phone numbers so everyone can message instructors on WhatsApp from the live board.'),
+    h('div', { class: 'row between' }, h('h3', null, 'Instructors (timetable names)'),
+      h('button', { onclick: () => editInstructor(null) }, '+ Add instructor')),
+    h('p', { class: 'small muted' }, 'Add phone numbers so everyone can message instructors on WhatsApp from the live board. A new instructor can then be given periods from a course page (tap a timetable cell).'),
     h('div', { class: 'scroll' }, h('table', { class: 'plain' },
       h('thead', null, h('tr', null, h('th', null, 'Name'), h('th', null, 'Section'), h('th', null, 'Phone'), h('th', null, 'Account'), h('th'))),
       h('tbody', null, insts.map((i) => {
@@ -38,7 +40,7 @@ export async function renderPeople(main) {
       const joined = usersByEmail[v.id];
       return h('div', { class: 'item' },
         h('div', { class: 'grow' }, h('b', null, v.name || v.id), ' ', h('span', { class: 'small muted' }, v.id),
-          h('div', { class: 'small' }, roleName(v.role), v.sectionId ? ` · ${sectionName(v.sectionId)}` : '', v.instructorId ? ` · timetable: ${instructor(v.instructorId)?.name || v.instructorId}` : '')),
+          h('div', { class: 'small' }, roleLabel(v), v.sectionId ? ` · ${sectionName(v.sectionId)}` : '', v.instructorId ? ` · timetable: ${instructor(v.instructorId)?.name || v.instructorId}` : '')),
         h('span', { class: `badge ${joined ? 'ok' : 'warn'}` }, joined ? 'Joined' : 'Waiting'),
         !joined ? h('button', { class: 'small', onclick: () => shareInvite(v) }, 'Send invitation message') : null,
         (admin || v.role === 'instructor') ? h('button', { class: 'small ghost', onclick: async () => {
@@ -50,7 +52,7 @@ export async function renderPeople(main) {
     h('h3', null, 'Accounts'),
     h('div', { class: 'list' }, visibleUsers.map((u) => h('div', { class: 'item' },
       h('div', { class: 'grow' }, h('b', null, u.name), ' ', h('span', { class: 'small muted' }, u.email),
-        h('div', { class: 'small' }, roleName(u.role), u.sectionId ? ` · ${sectionName(u.sectionId)}` : '', u.instructorId ? ` · timetable: ${instructor(u.instructorId)?.name || u.instructorId}` : '')),
+        h('div', { class: 'small' }, roleLabel(u), u.sectionId ? ` · ${sectionName(u.sectionId)}` : '', u.instructorId ? ` · teaches as: ${instructor(u.instructorId)?.name || u.instructorId}` : '')),
       admin ? h('button', { class: 'small', onclick: () => editUser(u) }, 'Edit') : null))));
 }
 
@@ -58,41 +60,76 @@ function teachesInSection(instructorId, sectionId) {
   return S.courses.some((c) => c.sectionId === sectionId && (c.instructorIds || []).includes(instructorId));
 }
 
-const roleName = (r) => ({ admin: 'Administrator', senior: 'Senior instructor', instructor: 'Instructor' }[r] || r);
+const roleName = (r) => ({ admin: 'Administrator', senior: 'Senior instructor', instructor: 'Instructor', staff: 'Administrative staff' }[r] || r);
 
 function roleSelect(value) {
-  const roles = isAdmin() ? ['instructor', 'senior', 'admin'] : ['instructor'];
+  const roles = isAdmin() ? ['instructor', 'senior', 'staff', 'admin'] : ['instructor'];
   return h('select', null, roles.map((r) => h('option', { value: r, selected: r === value }, roleName(r))));
+}
+// Job title of administrative staff; shown only when the role is "staff".
+function titleField(role, value) {
+  const sel = h('select', null, STAFF_TITLES.map((t) => h('option', { value: t, selected: t === value }, t)));
+  const label = h('label', null, 'Job title', sel);
+  const sync = () => { label.style.display = role.value === 'staff' ? '' : 'none'; };
+  role.addEventListener('change', sync); sync();
+  return { label, sel };
+}
+
+// Create a new instructor name (someone not in the imported timetable, e.g. a new teacher or a senior who teaches).
+export async function createInstructor(name, sectionId, phone = '') {
+  const n = name.replace(/\s+/g, ' ').trim();
+  if (!n) throw new Error('Type the instructor name.');
+  const same = S.instructors.find((i) => i.name.toLowerCase() === n.toLowerCase());
+  if (same) return same.id;
+  let id = slug(n); let k = 2;
+  while (instructor(id)) id = `${slug(n)}-${k++}`;
+  await db.set(`instructors/${id}`, { name: n, sectionId: sectionId || '', timetableSection: '', placeholder: false, phone, createdBy: S.user.uid, createdAt: db.now() });
+  await loadCore();
+  return id;
 }
 function sectionSelect(value) {
   return h('select', { disabled: !isAdmin() }, h('option', { value: '' }, '— none —'),
     S.sections.map((s) => h('option', { value: s.id, selected: s.id === value }, s.name)));
 }
+// Select of timetable names, with "+ New name…" that reveals a text box.
 function instructorSelect(value) {
-  return h('select', null, h('option', { value: '' }, '— not linked —'),
-    S.instructors.map((i) => h('option', { value: i.id, selected: i.id === value }, i.name)));
+  const sel = h('select', null, h('option', { value: '' }, '— does not teach —'),
+    S.instructors.map((i) => h('option', { value: i.id, selected: i.id === value }, i.name)),
+    h('option', { value: '__new' }, '+ New name (not in the timetable)…'));
+  const box = h('input', { placeholder: 'New instructor name', style: { display: 'none' } });
+  sel.addEventListener('change', () => { box.style.display = sel.value === '__new' ? '' : 'none'; if (sel.value === '__new') box.focus(); });
+  const wrap = h('div', { class: 'stack' }, sel, box);
+  // Resolves the chosen id, creating the new name first if needed.
+  wrap.resolve = async (sectionId) => (sel.value === '__new' ? createInstructor(box.value || '', sectionId) : sel.value);
+  wrap.sel = sel;
+  return wrap;
 }
 
 export function inviteForm(pre) {
   const email = h('input', { type: 'email', placeholder: 'name@example.com' });
   const name = h('input', { value: pre?.name || '' });
   const role = roleSelect(pre?.role || 'instructor');
+  const title = titleField(role, pre?.staffTitle || STAFF_TITLES[0]);
   const sec = sectionSelect(pre?.sectionId ?? (S.me.sectionId || ''));
-  const ins = instructorSelect(pre?.instructorId || '');
+  const insBox = instructorSelect(pre?.instructorId || '');
+  const ins = { value: '' };
   const phone = h('input', { type: 'tel', value: pre?.phone || '', placeholder: '03 123456' });
   modal('Invite someone', h('div', { class: 'stack' },
-    h('label', null, 'Email', email), h('label', null, 'Full name', name), h('label', null, 'Role', role),
+    h('label', null, 'Email', email), h('label', null, 'Full name', name), h('label', null, 'Role', role), title.label,
     h('label', null, 'Section', sec),
-    h('label', null, 'Name in the timetable', ins, h('span', { class: 'small muted' }, 'Links the account to their sessions, so they can start sessions and take attendance.')),
+    h('label', null, 'Teaches as (name in the timetable)', insBox, h('span', { class: 'small muted' }, 'Links the account to their periods, so they can start sessions and take attendance. A senior instructor who also teaches needs this too.')),
     h('label', null, 'Phone (WhatsApp)', phone)),
   [{ label: 'Send invitation', class: 'primary', onClick: async () => {
     const e = email.value.trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('Enter a valid email.', 'err'); return false; }
     if (role.value === 'senior' && !sec.value) { toast('Choose the section this senior instructor manages.', 'err'); return false; }
+    if (insBox.sel.value === '__new' && !isAdmin() && !(isSenior() && sec.value === S.me.sectionId)) { toast('Only the administrator can add a name for another section.', 'err'); return false; }
+    ins.value = await insBox.resolve(sec.value);
+    const staffTitle = role.value === 'staff' ? title.sel.value : '';
     const existing = (await db.list('users')).find((u) => String(u.email || '').toLowerCase() === e);
     if (existing) {
       if (!isAdmin()) { toast(`${e} already has an account. Ask the administrator to change it.`, 'err'); return false; }
-      const upd = { sectionId: sec.value, instructorId: ins.value };
+      const upd = { sectionId: sec.value, instructorId: ins.value, staffTitle };
       if (existing.id !== S.user.uid) upd.role = role.value; // never change your own role here
       if (name.value.trim()) upd.name = name.value.trim();
       const ops = [{ op: 'update', path: `users/${existing.id}`, data: upd }];
@@ -105,7 +142,7 @@ export function inviteForm(pre) {
       window.dispatchEvent(new HashChangeEvent('hashchange'));
       return;
     }
-    const data = { email: e, name: name.value.trim(), role: role.value, sectionId: sec.value, instructorId: ins.value, phone: phone.value.trim(), createdBy: S.user.uid, createdAt: db.now() };
+    const data = { email: e, name: name.value.trim(), role: role.value, staffTitle, sectionId: sec.value, instructorId: ins.value, phone: phone.value.trim(), createdBy: S.user.uid, createdAt: db.now() };
     const ops = [{ op: 'set', path: `invites/${e}`, data }];
     if (ins.value && phone.value.trim()) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
     if (role.value === 'senior' && isAdmin()) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: data.name } });
@@ -116,12 +153,12 @@ export function inviteForm(pre) {
   } }]);
 }
 
-const ROLE_WORD = { admin: 'administrator', senior: 'senior instructor', instructor: 'instructor' };
+const ROLE_WORD = { admin: 'administrator', senior: 'senior instructor', instructor: 'instructor', staff: 'staff member' };
 
 export function inviteMessage(v) {
   const base = location.origin + location.pathname;
   const link = `${base}#/join/${encodeURIComponent(v.id || v.email)}`;
-  return `Hello ${v.name || ''},\n\nYou are invited to STC Management as ${ROLE_WORD[v.role] || v.role}${v.sectionId ? ` (${sectionName(v.sectionId)})` : ''}.\n\n`
+  return `Hello ${v.name || ''},\n\nYou are invited to STC Management as ${v.role === 'staff' && v.staffTitle ? v.staffTitle.toLowerCase() : ROLE_WORD[v.role] || v.role}${v.sectionId ? ` (${sectionName(v.sectionId)})` : ''}.\n\n`
     + `1. Open this link: ${link}\n`
     + `2. Create your account with this email: ${v.id || v.email}\n`
     + `3. Open the verification email we send you (check Spam too), then go back to the app and press Continue.\n\n`
@@ -149,31 +186,52 @@ export function shareInvite(v) {
 }
 
 function editInstructor(i) {
-  const phone = h('input', { type: 'tel', value: i.phone || '' });
-  const name = h('input', { value: i.name, disabled: !isAdmin() });
-  const sec = sectionSelect(i.sectionId || '');
-  modal(`Instructor: ${i.name}`, h('div', { class: 'stack' },
-    h('label', null, 'Name (as in timetable)', name),
+  const isNew = !i;
+  const admin = isAdmin();
+  const phone = h('input', { type: 'tel', value: i?.phone || '' });
+  const name = h('input', { value: i?.name || '', disabled: !isNew && !admin, placeholder: 'Full name' });
+  const sec = sectionSelect(i ? i.sectionId || '' : S.me.sectionId || '');
+  const used = i ? S.courses.filter((c) => (c.instructorIds || []).includes(i.id)).map((c) => c.code) : [];
+  modal(isNew ? 'Add instructor' : `Instructor: ${i.name}`, h('div', { class: 'stack' },
+    h('label', null, isNew ? 'Name' : 'Name (as in timetable)', name),
     h('label', null, 'Section', sec),
-    h('label', null, 'Phone (WhatsApp)', phone, h('span', { class: 'small muted' }, 'Local numbers like 03 123456 are fine.'))),
-  [{ label: 'Save', class: 'primary', onClick: async () => {
-    const data = { phone: phone.value.trim() };
-    if (isAdmin()) { data.name = name.value.trim() || i.name; data.sectionId = sec.value; }
-    await db.update(`instructors/${i.id}`, data);
-    await loadCore();
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  } }]);
+    h('label', null, 'Phone (WhatsApp)', phone, h('span', { class: 'small muted' }, 'Local numbers like 03 123456 are fine.')),
+    isNew ? h('p', { class: 'small muted' }, 'Then open a course page and tap a timetable cell to give them periods, and invite them so they can sign in.')
+      : used.length ? h('p', { class: 'small muted' }, `Teaches in: ${used.join(', ')}`) : null),
+  [
+    !isNew && admin && !used.length ? { label: 'Delete', class: 'danger', onClick: async () => {
+      if (!confirm(`Delete ${i.name}? They have no periods in the timetable.`)) return false;
+      await db.remove(`instructors/${i.id}`); await loadCore();
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } } : null,
+    { label: 'Save', class: 'primary', onClick: async () => {
+      if (isNew) {
+        if (!admin && sec.value !== S.me.sectionId) { toast('You can add instructors to your own section only.', 'err'); return false; }
+        if (S.instructors.some((x) => x.name.toLowerCase() === name.value.trim().toLowerCase())) { toast('This name already exists.', 'err'); return false; }
+        await createInstructor(name.value, sec.value, phone.value.trim());
+        toast('Instructor added.');
+      } else {
+        const data = { phone: phone.value.trim() };
+        if (admin) { data.name = name.value.trim() || i.name; data.sectionId = sec.value; }
+        await db.update(`instructors/${i.id}`, data);
+        await loadCore();
+      }
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } },
+  ].filter(Boolean));
 }
 
 function editUser(u) {
   const self = u.id === S.user.uid;
   const role = roleSelect(u.role);
   if (self) role.disabled = true;
+  const title = titleField(role, u.staffTitle || STAFF_TITLES[0]);
   const sec = sectionSelect(u.sectionId || '');
   const ins = instructorSelect(u.instructorId || '');
   const name = h('input', { value: u.name || '' });
   modal(`Account: ${u.email}`, h('div', { class: 'stack' },
-    h('label', null, 'Name', name), h('label', null, 'Role', role), h('label', null, 'Section', sec), h('label', null, 'Name in the timetable', ins)),
+    h('label', null, 'Name', name), h('label', null, 'Role', role), title.label, h('label', null, 'Section', sec),
+    h('label', null, 'Teaches as (name in the timetable)', ins)),
   [
     self ? null : { label: 'Remove access', class: 'danger', onClick: async () => {
       if (!confirm(`Remove ${u.email}'s access? They can no longer use the app until invited again.`)) return false;
@@ -181,7 +239,7 @@ function editUser(u) {
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } },
     { label: 'Save', class: 'primary', onClick: async () => {
-      const upd = { name: name.value.trim(), sectionId: sec.value, instructorId: ins.value };
+      const upd = { name: name.value.trim(), sectionId: sec.value, instructorId: await ins.resolve(sec.value), staffTitle: role.value === 'staff' ? title.sel.value : '' };
       if (!self) upd.role = role.value;
       await db.update(`users/${u.id}`, upd);
       if (self) { Object.assign(S.me, upd); await loadCore(); }

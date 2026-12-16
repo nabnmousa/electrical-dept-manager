@@ -25,6 +25,18 @@ export async function loadCore() {
 export const isAdmin = () => S.me?.role === 'admin';
 export const isSenior = () => S.me?.role === 'senior';
 export const isManager = () => isAdmin() || isSenior();
+export const isStaff = () => S.me?.role === 'staff';
+// Admin and administrative staff see the whole centre (staff read only).
+export const seesAll = () => isAdmin() || isStaff();
+export const canReport = () => isManager() || isStaff();
+
+export function roleLabel(u = S.me) {
+  if (!u) return '';
+  if (u.role === 'admin') return 'Admin';
+  if (u.role === 'senior') return 'Senior instructor';
+  if (u.role === 'staff') return u.staffTitle || 'Staff';
+  return 'Instructor';
+}
 export const myInstructorId = () => S.me?.instructorId || '';
 
 export const course = (code) => S.courses.find((c) => c.code === code);

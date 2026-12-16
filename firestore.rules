@@ -1,7 +1,8 @@
 rules_version = '2';
 
 // STC Management System – Firestore security rules.
-// Roles: admin (whole centre), senior (one section), instructor (courses they teach).
+// Roles: admin (whole centre), senior (one section), instructor (courses they teach),
+// staff (administrative staff: principal, registrar, … – can read the whole centre, cannot change it).
 // Paste this whole file into Firebase console → Firestore Database → Rules → Publish.
 
 service cloud.firestore {
@@ -25,6 +26,8 @@ service cloud.firestore {
         && myInstructorId() in course(code).get('instructorIds', []);
     }
     function canSee(code) { return manages(code) || teaches(code); }
+    function isStaff() { return isActive() && me().role == 'staff'; }
+    function canRead(code) { return isStaff() || canSee(code); }
     function pad(n) { return (n < 10 ? '0' : '') + string(n); }
     // Beirut midnight + 3 h always falls on the same calendar day in UTC.
     function dateOf(ts) {
@@ -97,7 +100,9 @@ service cloud.firestore {
 
     match /instructors/{instructorId} {
       allow read: if isActive();
-      allow create, delete: if isAdmin();
+      // Admin adds anyone; a senior adds instructors to their own section.
+      allow create: if isAdmin() || seniorOf(request.resource.data.sectionId);
+      allow delete: if isAdmin();
       allow update: if isAdmin() || isSenior()
         || (isActive() && myInstructorId() == instructorId
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone']));
@@ -105,8 +110,8 @@ service cloud.firestore {
 
     // ---------- trainees ----------
     match /trainees/{traineeId} {
-      allow get: if isActive() && (resource == null || canSee(resource.data.courseCode));
-      allow list: if isActive() && canSee(resource.data.courseCode);
+      allow get: if isActive() && (resource == null || canRead(resource.data.courseCode));
+      allow list: if isActive() && canRead(resource.data.courseCode);
       allow create: if manages(request.resource.data.courseCode);
       allow update: if manages(resource.data.courseCode) && manages(request.resource.data.courseCode);
       allow delete: if manages(resource.data.courseCode);
@@ -115,8 +120,8 @@ service cloud.firestore {
     // ---------- trainee attendance: one doc per course per day ----------
     match /attendance/{attId} {
       // reading a day that has no record yet reveals nothing, so it is allowed
-      allow get: if isActive() && (resource == null || canSee(resource.data.courseCode));
-      allow list: if isActive() && canSee(resource.data.courseCode);
+      allow get: if isActive() && (resource == null || canRead(resource.data.courseCode));
+      allow list: if isActive() && canRead(resource.data.courseCode);
       allow create, update: if isActive()
         && attId == request.resource.data.courseCode + '_' + request.resource.data.date
         && request.resource.data.date == dateOf(request.resource.data.dayStart)
@@ -127,7 +132,7 @@ service cloud.firestore {
       allow delete: if manages(resource.data.courseCode);
 
       match /log/{logId} {
-        allow read: if isActive() && canSee(resource.data.courseCode);
+        allow read: if isActive() && canRead(resource.data.courseCode);
         allow create: if isActive() && request.resource.data.by == uid()
           && canSee(request.resource.data.courseCode);
         allow update, delete: if false;
@@ -147,6 +152,15 @@ service cloud.firestore {
                 && request.resource.data.date == dateOf(request.resource.data.dayStart)
                 && sameDay(request.resource.data.dayStart)));
       allow update, delete: if manages(resource.data.courseCode);
+    }
+
+    // ---------- daily situation report of a section: one doc per section per day ----------
+    match /dsr/{dsrId} {
+      allow read: if isActive();
+      allow create, update: if dsrId == request.resource.data.date + '_' + request.resource.data.sectionId
+        && (isAdmin() || seniorOf(request.resource.data.sectionId))
+        && (resource == null || resource.data.sectionId == request.resource.data.sectionId);
+      allow delete: if isAdmin();
     }
   }
 }

@@ -2,6 +2,7 @@ import * as db from '../db.js';
 import { h, mount, busy, toast, modal, beirut, waLink, isGroupLink, DAY_NAMES, byName } from '../util.js';
 import { S, course, manages, canSee, isAdmin, isSenior, sectionName, instructor, instructorName, instructorIdsOf, loadCore } from '../state.js';
 import { weekGrid } from './today.js';
+import { exportSchedules } from './schedules.js';
 import { readWorkbook, sheetRows } from '../xl.js';
 
 export async function renderCourses(main) {
@@ -41,7 +42,8 @@ export async function renderCourse(main, code) {
         isGroupLink(c.whatsappGroup) ? h('a', { class: 'btn wa', href: c.whatsappGroup, target: '_blank', rel: 'noopener' }, 'WhatsApp group') : null,
         mgr ? h('button', { onclick: () => editCourse(c) }, 'Edit course') : null)),
     h('div', { class: 'muted' }, `${c.level || ''} · ${sectionName(c.sectionId)}`),
-    h('h3', null, 'Weekly timetable', mgr ? h('span', { class: 'small muted' }, '  (tap a cell to change it)') : null),
+    h('div', { class: 'row between' }, h('h3', null, 'Weekly timetable', mgr ? h('span', { class: 'small muted' }, '  (tap a cell to change it)') : null),
+      h('button', { class: 'small', onclick: (e) => busy(e.currentTarget, () => exportSchedules('courses', [c.code], `Timetable ${c.code}.xlsx`)) }, 'Download')),
     mgr ? editableGrid(c) : weekGrid(null, c.code),
     h('h3', null, 'Instructors'),
     h('div', { class: 'list' }, teachers.map((t) => h('div', { class: 'item' },

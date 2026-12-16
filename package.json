@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "description": "STC vocational training centre management app (attendance, live board, reports)",
   "scripts": {
-    "test:parser": "node tests/parse.test.mjs"
+    "test:parser": "node tests/parse.test.mjs",
+    "test:e2e": "python3 tests/e2e.py"
   },
   "keywords": [],
   "author": "",
@@ -11,6 +12,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
+    "exceljs": "^4.4.0",
     "xlsx": "^0.18.5"
   }
 }

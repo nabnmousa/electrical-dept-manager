@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { h, mount, toast, errMsg } from './util.js';
 import { APP_NAME } from './config.js';
-import { S, loadCore, isAdmin, isManager, myInstructorId } from './state.js';
+import { S, loadCore, isAdmin, isManager, myInstructorId, canReport, roleLabel } from './state.js';
 import { renderAuth, renderOnboarding } from './views/auth.js';
 import { renderBoard } from './views/board.js';
 import { renderToday } from './views/today.js';
@@ -11,6 +11,8 @@ import { renderPeople } from './views/people.js';
 import { renderAdmin } from './views/admin.js';
 import { renderReports } from './views/reports.js';
 import { renderProfile } from './views/profile.js';
+import { renderSchedules } from './views/schedules.js';
+import { renderDaily } from './views/daily.js';
 
 const root = document.getElementById('app');
 let cleanup = null; // unsubscribe function from the current screen
@@ -18,8 +20,10 @@ let cleanup = null; // unsubscribe function from the current screen
 const ROUTES = [
   { path: 'board', label: 'Live board', icon: '◉', show: () => true, render: renderBoard },
   { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId(), render: renderToday },
+  { path: 'schedules', label: 'Schedules', icon: '▥', show: () => true, render: renderSchedules },
   { path: 'courses', label: 'Courses', icon: '▦', show: () => true, render: renderCourses },
-  { path: 'reports', label: 'Reports', icon: '▤', show: () => isManager(), render: renderReports },
+  { path: 'daily', label: 'Daily report', icon: '☰', show: () => canReport(), render: renderDaily },
+  { path: 'reports', label: 'Reports', icon: '▤', show: () => canReport(), render: renderReports },
   { path: 'people', label: 'People', icon: '☺', show: () => isManager(), render: renderPeople },
   { path: 'admin', label: 'Admin', icon: '⚙', show: () => isAdmin(), render: renderAdmin },
   { path: 'profile', label: 'Profile', icon: '◎', show: () => true, render: renderProfile },
@@ -38,13 +42,6 @@ function shell(active) {
       h('div', { class: 'who' }, S.me.name || S.me.email, h('span', { class: 'role' }, roleLabel()))),
     nav, main);
   return main;
-}
-
-function roleLabel() {
-  const r = S.me.role;
-  if (r === 'admin') return 'Admin';
-  if (r === 'senior') return 'Senior instructor';
-  return 'Instructor';
 }
 
 async function route() {

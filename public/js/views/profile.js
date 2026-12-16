@@ -1,6 +1,6 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast } from '../util.js';
-import { S, sectionName, instructor, loadCore } from '../state.js';
+import { S, sectionName, instructor, loadCore, roleLabel } from '../state.js';
 
 export async function renderProfile(main) {
   const name = h('input', { value: S.me.name || '' });
@@ -17,8 +17,9 @@ export async function renderProfile(main) {
     h('div', { class: 'page-head' }, h('h2', null, 'Profile')),
     h('div', { class: 'card stack narrow' },
       h('div', null, h('b', null, S.me.email)),
-      h('div', { class: 'small' }, `Role: ${S.me.role}`, S.me.sectionId ? ` · Section: ${sectionName(S.me.sectionId)}` : '',
-        S.me.instructorId ? ` · Timetable name: ${instructor(S.me.instructorId)?.name || S.me.instructorId}` : ''),
+      h('div', { class: 'small' }, `Role: ${roleLabel()}`, S.me.sectionId ? ` · Section: ${sectionName(S.me.sectionId)}` : '',
+        S.me.instructorId ? ` · Teaches as: ${instructor(S.me.instructorId)?.name || S.me.instructorId}` : ''),
+      S.me.role === 'senior' && !S.me.instructorId ? h('p', { class: 'small muted' }, 'If you also teach some periods, ask the administrator to link your account to your name in the timetable (People → Accounts → Edit → Teaches as). Then "My sessions" appears for you.') : null,
       h('label', null, 'Name', name),
       h('label', null, 'Phone (shown as a WhatsApp button on the live board)', phone),
       save),

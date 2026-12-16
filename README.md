@@ -8,7 +8,7 @@ It runs on free services only:
 - **Firebase** (Spark plan, project `stc-management-system`): sign-in and the database.
 - **GitHub Pages**: the website, published automatically from the `public/` folder on every push to `main`.
 
-There's no server and nothing to build. Firebase and SheetJS (Excel) load from their official servers.
+There's no server and nothing to build. Firebase, SheetJS and ExcelJS (Excel files) load from public CDNs.
 
 ## Security
 - Every read and write is checked by `firestore.rules`. If you change that file, paste it into Firebase console → Firestore Database → Rules and click **Publish**.
@@ -21,8 +21,10 @@ There's no server and nothing to build. Firebase and SheetJS (Excel) load from t
 |---|---|
 | **Admin** | **Admin page:** create the 7 sections, import the STC timetable (.xlsx), assign a senior instructor to each section, and set the date instructor attendance counts from. |
 | **Senior instructor** | **People page:** invite instructors and add their WhatsApp numbers.<br>**Course page:** import trainees from Excel, paste the course's WhatsApp group link, and edit the weekly timetable.<br>Edit any attendance at any time; every edit is kept in *Edit history*.<br>**Reports:** monthly and annual trainee attendance, instructor attendance, section summary, all downloadable as Excel. |
+| **Senior instructor (daily)** | **Daily report:** every period counts as completed; mark the ones an instructor missed as S or U, with the replacement and a remark. Check today's absent trainees and set yesterday's absences to S or U. Then **Download Excel** or **Send report** (one file with the Staff DSR and Trainees DSR sheets). A senior who also teaches is linked to their timetable name and uses *My sessions* like any instructor. |
+| **Administrative staff** | Principal, admin officer, registrar, student counselor, secretary or clerk, invited by the admin. They see the live board, schedules, every section's daily report and the reports, without changing anything. |
 | **Instructor** | **My sessions:** press **Start session** at the start of each period. This records the instructor's own attendance and shows "In session" on the live board.<br>**Attendance:** every trainee starts as P; tap the ones who are S or U and save. The *Day* column is the daily attendance. A period column changes the status for that period only. Instructors can edit from 10 minutes before their period until the end of the day. |
-| **Everyone** | **Live board:** what every course is doing right now (subject, room, instructor, and whether the session started).<br>The **Instructors** tab shows each instructor's status.<br>Green buttons open WhatsApp to the instructor or to the course group. |
+| **Everyone** | **Live board:** what every course is doing right now (subject, room, instructor, and whether the session started).<br>The **Instructors** tab shows each instructor's status and all their periods today.<br>**Schedules:** the weekly timetable of any instructor, course or room, with **Download Excel** for one or all of them, and **Print**.<br>Green buttons open WhatsApp to the instructor or to the course group. |
 
 **Inviting people.** An invited person opens the app and chooses *First time? Create account* with **the same email**. Then they click the verification link they receive by email (check the spam folder).
 

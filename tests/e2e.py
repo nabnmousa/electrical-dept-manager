@@ -1,12 +1,19 @@
 """End-to-end click-through of the STC app against the in-memory database.
-Run: python3 tests/e2e.py /path/to/STC_Timetable.xlsx  (serves the repo on :8765)"""
+Run: python3 tests/e2e.py [/path/to/STC_Timetable.xlsx]  (serves the repo on :8765)
+Without a file it builds a fake timetable with tests/make_timetable.py (the real one is not in the repo)."""
 import http.server, threading, functools, sys, os
+import openpyxl
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if len(sys.argv) < 2:
-    sys.exit('Usage: python3 tests/e2e.py /path/to/STC_Timetable_2026-2027.xlsx  (the timetable is not in the repo)')
-TT = sys.argv[1]
+sys.path.insert(0, os.path.join(ROOT, 'tests'))
+if len(sys.argv) > 1:
+    TT = sys.argv[1]
+else:
+    import make_timetable
+    TT = '/tmp/fake-timetable.xlsx'
+    make_timetable.build(TT)
+EXCELJS = os.path.join(ROOT, 'node_modules', 'exceljs', 'dist', 'exceljs.min.js')
 SHOTS = '/tmp/shots'
 SAMPLE = os.path.join(ROOT, 'tests', 'sample-trainees-EE.xlsx')
 if not os.path.exists(SAMPLE):  # fake trainee list (never commit real names)
@@ -33,6 +40,8 @@ with sync_playwright() as p:
     ctx = b.new_context(viewport={'width': 1280, 'height': 900}, accept_downloads=True)
     # Monday 14 Dec 2026, 08:45 Beirut (UTC+2) -> period 2
     ctx.add_init_script("window.__NOW = '2026-12-14T06:45:00Z';")  # timetable imported 'today'
+    # ExcelJS comes from the CDN in the app; serve the npm copy instead.
+    ctx.route('https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js', lambda r: r.fulfill(path=EXCELJS, content_type='application/javascript'))
     pg = ctx.new_page()
     pg.on('pageerror', lambda e: errors.append(f'pageerror: {e}'))
     pg.on('console', lambda m: errors.append(f'console.{m.type}: {m.text}') if m.type == 'error' else None)
@@ -114,6 +123,63 @@ with sync_playwright() as p:
     assert me['role'] == 'admin' and me['sectionId'] == 'electrical' and me['instructorId'] == 'nabil', me
     assert pg.evaluate("window.__store.has('invites/admin@stc.test')") is False
     shot('03-people-admin')
+
+    step('admin adds a new instructor and invites a principal (staff)')
+    pg.click('button:has-text("+ Add instructor")')
+    pg.locator('.modal label:has-text("Name") input').fill('Rana New')
+    pg.locator('.modal label:has-text("Section") select').select_option('electrical')
+    pg.click('.modal button:has-text("Save")')
+    pg.wait_for_selector('td:text-is("Rana New")')
+    rana = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('instructors/rana-new')))")
+    assert rana['sectionId'] == 'electrical' and rana['placeholder'] is False, rana
+    pg.click('button:has-text("+ Invite someone")')
+    pg.fill('.modal input[type=email]', 'principal@stc.test')
+    pg.locator('.modal label:has-text("Full name") input').fill('Head Principal')
+    pg.locator('.modal label:has-text("Role") select').select_option('staff')
+    assert pg.locator('.modal label:has-text("Job title")').is_visible()
+    pg.locator('.modal label:has-text("Job title") select').select_option('Principal')
+    pg.locator('.modal label:has-text("Section") select').select_option('')
+    pg.click('.modal button:has-text("Send invitation")')
+    pg.wait_for_selector('.modal >> text=Send the invitation to Head Principal')
+    assert 'as principal' in pg.locator('.modal textarea').input_value()
+    pg.click('.modal button[aria-label=Close]')
+    inv = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('invites/principal@stc.test')))")
+    assert inv['role'] == 'staff' and inv['staffTitle'] == 'Principal', inv
+    # give the new instructor a period from the course page
+    pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/GE')
+    pg.wait_for_selector('table.tt')
+    pg.locator('table.tt tbody tr').nth(4 - 1).locator('td').nth(6).click()  # Thursday P7
+    pg.locator('.modal label:has-text("Instructor") select').select_option('rana-new')
+    pg.click('.modal button:has-text("Save")')
+    pg.wait_for_selector('table.tt')
+    assert 'rana-new' in pg.evaluate("window.__store.get('courses/GE').instructorIds")
+
+    step('schedules: instructor grid + Excel export')
+    pg.click('nav >> text=Schedules')
+    pg.wait_for_selector('h2:text("Schedules")')
+    pg.locator('label:has-text("Instructor") select').select_option('issa')
+    pg.wait_for_selector('h3:has-text("Issa")')
+    assert pg.locator('table.tt td.filled').count() > 5
+    shot('03b-schedules')
+    with pg.expect_download() as d:
+        pg.click('button:has-text("Download Excel")')
+    d.value.save_as('/tmp/shots/schedule-issa.xlsx')
+    wb = openpyxl.load_workbook('/tmp/shots/schedule-issa.xlsx')
+    ws = wb.worksheets[0]
+    assert 'Issa' in ws['A2'].value and ws['A6'].value == 'Monday', (ws['A2'].value, ws['A6'].value)
+    assert 'EE' in (ws['C6'].value or ''), ws['C6'].value  # Monday P2
+    with pg.expect_download() as d:
+        pg.click('button:has-text("Download all instructors")')
+    d.value.save_as('/tmp/shots/schedule-all.xlsx')
+    wb = openpyxl.load_workbook('/tmp/shots/schedule-all.xlsx')
+    assert wb.sheetnames[0] == 'Summary' and 'Issa' in wb.sheetnames and len(wb.sheetnames) > 10, wb.sheetnames
+    pg.click('.tabs >> text=Rooms')
+    pg.wait_for_selector('label:has-text("Room") select')
+    with pg.expect_download() as d:
+        pg.click('button:has-text("Download all rooms")')
+    d.value.save_as('/tmp/shots/schedule-rooms.xlsx')
+    assert len(openpyxl.load_workbook('/tmp/shots/schedule-rooms.xlsx').sheetnames) == 16
+    pg.click('.tabs >> text=Instructors')
     signout()
 
     step('senior joins, imports trainees, sets WhatsApp group')
@@ -122,6 +188,7 @@ with sync_playwright() as p:
     pg.click('text=I opened the link')
     pg.wait_for_selector('text=Live board')
     assert 'Senior instructor' in pg.inner_text('header')
+    assert pg.locator('nav >> text=My sessions').count() == 1, 'senior who teaches sees My sessions'
     pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/EE')
     pg.click('button:has-text("Import from Excel")')
     pg.set_input_files('.modal input[type=file]', os.path.join(ROOT, 'tests/sample-trainees-EE.xlsx'))
@@ -186,6 +253,8 @@ with sync_playwright() as p:
     assert ee.locator('a:has-text("Course group")').get_attribute('href') == 'https://chat.whatsapp.com/AbCdEf123'
     pg.click('.tabs >> text=Instructors')
     shot('08-board-instructors')
+    strip = pg.locator('.item', has_text='Issa').locator('.pstrip').inner_text()
+    assert 'P2 EE' in strip and '✓' in strip, strip
     assert pg.locator('.item', has_text='Issa').locator('a.wa').get_attribute('href').startswith('https://wa.me/9613111222')
     signout()
 
@@ -221,12 +290,90 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Attendance summary 2026-12')
     shot('11-report-summary')
 
+    step('senior: daily report (staff + trainees) and Excel')
+    tid = {r['name']: r['id'] for r in pg.evaluate("[...window.__store.entries()].filter(([k])=>k.startsWith('trainees/')).map(([k,v])=>({id:k.split('/')[1],name:v.name}))")}
+    # the previous school day (Thursday 10 Dec): Ali was absent (U)
+    pg.evaluate("([id]) => window.__store.set('attendance/EE_2026-12-10', {courseCode:'EE', date:'2026-12-10', daily:{[id]:'U'}})", [tid['Ali Haidar']])
+    pg.click('nav >> text=Daily report')
+    pg.wait_for_selector('text=Staff DSR')
+    assert pg.locator('.chips').count() == 0  # a senior sees only their section
+    nabil_p1 = pg.locator('.sess', has_text='Nabil').filter(has_text='P1').first
+    nabil_p1.locator('.seg button:has-text("U")').click()
+    nabil_p1.locator('.extra select').select_option('karim')
+    nabil_p1.locator('.extra input').fill('Sick leave')
+    assert '1 instructor(s) absent' in pg.inner_text('.summary')
+    shot('13-daily-staff')
+    pg.click('button:has-text("Save periods")')
+    pg.wait_for_selector('text=Saved.')
+    ck = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('checkins/2026-12-14_EE_1')))")
+    assert ck['status'] == 'U' and ck['replacementId'] == 'karim' and ck['remark'] == 'Sick leave', ck
+    # Issa checked in himself: untouched; a later period (not started) is not written
+    assert pg.evaluate("window.__store.get('checkins/2026-12-14_EE_2').status") == 'P'
+    assert pg.evaluate("window.__store.has('checkins/2026-12-14_EE_5')") is False
+    pg.click('.tabs >> text=Trainees DSR')
+    pg.wait_for_selector('text=Absent today')
+    today_txt = pg.inner_text('.main')
+    assert 'Maya Darwish' in today_txt and 'Hadi Saleh' in today_txt, today_txt
+    y = pg.locator('.item', has_text='Ali Haidar')
+    y.locator('button:text-is("S")').click()
+    pg.wait_for_selector('text=Ali Haidar: Authorized absence.')
+    assert pg.evaluate("([id]) => window.__store.get('attendance/EE_2026-12-10').daily[id]", [tid['Ali Haidar']]) == 'S'
+    shot('14-daily-trainees')
+    pg.locator('label:has-text("Situation") input').fill('Normal day')
+    with pg.expect_download() as d:
+        pg.click('button:has-text("Download Excel")')
+    d.value.save_as('/tmp/shots/dsr.xlsx')
+    wb = openpyxl.load_workbook('/tmp/shots/dsr.xlsx')
+    assert wb.sheetnames == ['Staff DSR', 'Trainees DSR'], wb.sheetnames
+    st = wb['Staff DSR']
+    vals = [c.value for row in st.iter_rows() for c in row if c.value is not None]
+    assert 'Electrical' in vals and 'Nabil' in vals and 'Karim' in vals and 'Normal day' in vals, vals
+    assert st['E7'].value == 1, st['E7'].value
+    tr = wb['Trainees DSR']
+    tvals = [c.value for row in tr.iter_rows() for c in row if c.value is not None]
+    assert 'Maya Darwish' in tvals and 'Ali Haidar' in tvals and 'U (P2)' in tvals, tvals
+    dsr = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('dsr/2026-12-14_electrical')))")
+    assert dsr['situation'] == 'Normal day', dsr
+    pg.click('nav >> text=Live board')
+    pg.click('.tabs >> text=Instructors')
+    pg.wait_for_selector('.pstrip')
+    strip = pg.locator('.item', has_text='Nabil').locator('.pstrip').inner_text()
+    assert 'U → Karim' in strip, strip
+    signout()
+
+    step('principal (staff) joins: read-only daily report and reports')
+    signup('Head Principal', 'principal@stc.test')
+    pg.click('text=I opened the link')
+    pg.wait_for_selector('nav >> text=Daily report')
+    assert 'Principal' in pg.inner_text('header')
+    nav = pg.inner_text('nav')
+    assert 'People' not in nav and 'Admin' not in nav and 'Reports' in nav, nav
+    pg.click('nav >> text=Daily report')
+    pg.wait_for_selector('text=Staff DSR')
+    pg.locator('.chips button', has_text='Electrical').click()
+    pg.click('.tabs >> text=Staff DSR')
+    pg.wait_for_selector('.sess')
+    assert pg.locator('.seg button').first.is_disabled()
+    assert pg.locator('button:has-text("Download all sections")').count() == 1
+    pg.click('nav >> text=Reports')
+    pg.click('.tabs >> text=Monthly attendance')
+    pg.locator('.main select').first.select_option('EE')
+    pg.click('button:has-text("Show")')
+    pg.wait_for_selector('text=EE – Electronics – attendance 2026-12')
+    assert pg.locator('td:text-is("Maya Darwish")').count() == 1
+    assert pg.locator('button:has-text("Edit history")').count() == 0
+
     step('mobile view')
     pg.set_viewport_size({'width': 390, 'height': 844})
     pg.click('nav >> text=Live board')
     pg.click('.tabs >> text=Courses')
     pg.wait_for_selector('.card.course')
     shot('12-mobile-board')
+    pg.click('nav >> text=Daily report')
+    pg.wait_for_selector('text=Staff DSR')
+    shot('15-mobile-daily')
+    pw = pg.evaluate('document.documentElement.scrollWidth')
+    assert pw <= 400, f'page wider than the phone: {pw}px'
     b.close()
 
 srv.shutdown()

@@ -1,6 +1,6 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, beirut, monthDays, weekdayOf, fmtDate, pct, byName, dayStart, DAY_NAMES } from '../util.js';
-import { S, manages, isAdmin, sectionName, instructorName, slotsOn, course } from '../state.js';
+import { S, manages, isAdmin, isStaff, sectionName, instructorName, slotsOn, course } from '../state.js';
 import { download } from '../xl.js';
 
 let tab = 'monthly';
@@ -10,7 +10,7 @@ function academicYearOf(dateStr) { const [y, m] = dateStr.split('-').map(Number)
 export async function renderReports(main) {
   const out = h('div');
   const tabs = [['monthly', 'Monthly attendance'], ['annual', 'Annual attendance'], ['instructors', 'Instructor attendance'], ['summary', 'Section summary']];
-  const managed = S.courses.filter((c) => manages(c.code));
+  const managed = S.courses.filter((c) => manages(c.code) || isStaff());
   mount(main,
     h('div', { class: 'page-head' }, h('h2', null, 'Reports')),
     h('div', { class: 'tabs' }, tabs.map(([id, label]) => h('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; renderReports(main); } }, label))),
@@ -157,7 +157,7 @@ function instructors(out, list) {
       h('p', { class: 'small muted' }, 'P is recorded when the instructor presses "Start session". Mark missed sessions below as S (authorized) or U (unauthorized).'),
       table(head, body),
       from ? h('p', { class: 'small muted' }, `Counting from ${fmtDate(from, { day: 'numeric', month: 'long', year: 'numeric' })} (set on the Admin page).`) : null,
-      missed.length ? h('details', null, h('summary', null, h('b', null, `Sessions with no check-in (${missed.length}) – tap to mark them`)), h('div', { class: 'list' }, missed.slice(0, 300).map((x) => {
+      missed.length && !isStaff() ? h('details', null, h('summary', null, h('b', null, `Sessions with no check-in (${missed.length}) – tap to mark them`)), h('div', { class: 'list' }, missed.slice(0, 300).map((x) => {
         const bS = h('button', { class: 'small' }, 'S');
         const bU = h('button', { class: 'small danger' }, 'U');
         const bP = h('button', { class: 'small' }, 'P');
@@ -166,7 +166,7 @@ function instructors(out, list) {
           h('div', { class: 'grow' }, h('b', null, instructorName(x.s.instructorId, x.s.instructor)),
             h('div', { class: 'small', dir: 'auto' }, `${fmtDate(x.date)} · P${x.s.period} · ${x.c.code} · ${x.s.subject}`)),
           bP, bS, bU);
-      }))) : h('p', { class: 'muted' }, 'No missed sessions.'));
+      }))) : !missed.length ? h('p', { class: 'muted' }, 'No missed sessions.') : null);
   });
   run.addEventListener('click', go);
   mount(out, h('div', { class: 'row wrap' }, month, run), res);
@@ -188,7 +188,7 @@ function summary(out, list) {
       const tot = n.P + n.S + n.U;
       body.push([sectionName(c.sectionId), c.code, trainees.filter((t) => t.status !== 'inactive').length, days.length, n.P, n.S, n.U, pct(n.P, tot), pct(n.U, tot)]);
     }
-    const title = `Attendance summary ${month.value}${isAdmin() ? '' : ' – ' + sectionName(S.me.sectionId)}`;
+    const title = `Attendance summary ${month.value}${isAdmin() || isStaff() ? '' : ' – ' + sectionName(S.me.sectionId)}`;
     mount(res,
       h('div', { class: 'row between' }, h('h3', null, title),
         h('button', { onclick: () => download(`Attendance summary ${month.value}.xlsx`, [{ name: 'Summary', rows: [[title], [], head, ...body], cols: [16, 8, 9, 13, 6, 6, 6, 10, 6] }]) }, 'Download Excel')),

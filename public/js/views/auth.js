@@ -81,7 +81,7 @@ export async function renderOnboarding(root, user, done) {
       user.emailVerified = true;
       await renderOnboarding(root, user, done);
     }));
-    card(h('p', null, 'You are invited as ', h('b', null, invite.role === 'senior' ? 'senior instructor' : invite.role), '.'),
+    card(h('p', null, 'You are invited as ', h('b', null, invite.role === 'senior' ? 'senior instructor' : invite.role === 'staff' ? (invite.staffTitle || 'staff').toLowerCase() : invite.role), '.'),
       h('p', null, 'We sent a verification link to ', h('b', null, user.email), '. Open it, then come back here.'),
       h('div', { class: 'stack' }, cont,
         h('button', { onclick: async () => { try { await db.resendVerification(); toast('Sent again.'); } catch (e) { toast(errMsg(e), 'err'); } } }, 'Send the link again'),
@@ -95,6 +95,7 @@ export async function renderOnboarding(root, user, done) {
     role: invite.role,
     sectionId: invite.sectionId || '',
     instructorId: invite.instructorId || '',
+    staffTitle: invite.staffTitle || '',
     phone: invite.phone || '',
     createdAt: db.now(),
   });
