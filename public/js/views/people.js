@@ -248,6 +248,14 @@ function editInstructor(i) {
   ].filter(Boolean));
 }
 
+// Deleting an account: the users doc, any invitation, and the section's senior slot if they held it.
+export async function removeAccountOps(u) {
+  const ops = [{ op: 'delete', path: `users/${u.id}` }, { op: 'delete', path: `invites/${u.email}` }];
+  const led = u.email ? await db.list('sections', [['seniorEmail', '==', u.email]]) : [];
+  for (const s of led) ops.push({ op: 'update', path: `sections/${s.id}`, data: { seniorEmail: '', seniorName: '' } });
+  return ops;
+}
+
 export function editUser(u) {
   const self = u.id === S.user.uid;
   const role = roleSelect(u.role);
@@ -262,7 +270,8 @@ export function editUser(u) {
   [
     self ? null : { label: 'Remove access', class: 'danger', onClick: async () => {
       if (!confirm(`Remove ${u.email}'s access? They can no longer use the app until invited again.`)) return false;
-      await db.batch([{ op: 'delete', path: `users/${u.id}` }, { op: 'delete', path: `invites/${u.email}` }]);
+      await db.batch(await removeAccountOps(u));
+      await loadCore();
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } },
     { label: 'Save', class: 'primary', onClick: async () => {

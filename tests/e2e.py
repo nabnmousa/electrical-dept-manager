@@ -177,6 +177,30 @@ with sync_playwright() as p:
     pg.click('.modal button:has-text("Save")')
     pg.wait_for_selector('.who >> text=Registrar')
     assert pg.evaluate("window.__store.get('users/u_admin_stc_test').staffTitle") == 'Registrar'
+    assert pg.locator('.item:has-text("(you)") button:has-text("Delete")').count() == 0, 'cannot delete yourself'
+    # delete administrators: cancel an invitation, demote one, remove another completely
+    pg.locator('.item:has-text("admin4@stc.test") button:has-text("Cancel")').click()
+    pg.wait_for_selector('h3:has-text("Administrators (3 of 4)")')
+    assert pg.evaluate("window.__store.has('invites/admin4@stc.test')") is False
+    pg.evaluate("""() => {
+      window.__store.set('users/u_x1', { email: 'x1@stc.test', name: 'X One', role: 'admin', sectionId: 'academic', staffTitle: 'Registrar', instructorId: '' });
+      window.__store.set('users/u_x2', { email: 'x2@stc.test', name: 'X Two', role: 'admin', sectionId: '', staffTitle: '', instructorId: '' });
+      const s = window.__store.get('sections/academic'); window.__store.set('sections/academic', { ...s, seniorEmail: 'x2@stc.test', seniorName: 'X Two' });
+    }""")
+    pg.click('nav >> text=People'); pg.click('nav >> text=Profile')
+    pg.wait_for_selector('.item:has-text("X One")')
+    pg.locator('.item:has-text("X One") button:has-text("Delete")').click()
+    pg.click('.modal button:has-text("Keep as senior of Academic")')
+    pg.wait_for_selector('text=X One is now senior of Academic.')
+    x1 = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('users/u_x1')))")
+    assert x1['role'] == 'senior' and x1['staffTitle'] == '' and x1['sectionId'] == 'academic', x1
+    pg.locator('.item:has-text("X Two") button:has-text("Delete")').click()
+    pg.click('.modal button:has-text("Remove access")')
+    pg.wait_for_selector('text=X Two was removed.')
+    assert pg.evaluate("window.__store.has('users/u_x2')") is False
+    assert pg.evaluate("window.__store.get('sections/academic').seniorEmail") == ''
+    pg.wait_for_selector('h3:has-text("Administrators (3 of 4)")')
+    assert pg.locator('button:has-text("+ Add administrator")').count() == 1
     pg.click('nav >> text=People')
     # give the new instructor a period from the course page
     pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/GE')
