@@ -13,6 +13,7 @@ import { renderReports } from './views/reports.js';
 import { renderProfile } from './views/profile.js';
 import { renderSchedules } from './views/schedules.js';
 import { renderDaily } from './views/daily.js';
+import { renderAssistant } from './views/assistant.js';
 
 const root = document.getElementById('app');
 let cleanup = null; // unsubscribe function from the current screen
@@ -27,6 +28,7 @@ const ROUTES = [
   { path: 'schedules', label: 'Schedules', icon: '▥', show: () => true, render: renderSchedules },
   { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId() && canReport(), render: renderToday },
   { path: 'reports', label: 'Reports', icon: '▤', show: () => canReport(), render: renderReports },
+  { path: 'assistant', label: 'Assistant', icon: '✦', show: () => canReport(), render: renderAssistant },
   { path: 'people', label: 'People', icon: '☺', show: () => isManager(), render: renderPeople },
   { path: 'admin', label: 'Admin', icon: '⚙', show: () => isAdmin(), render: renderAdmin },
   { path: 'profile', label: 'Profile', icon: '◎', show: () => true, render: renderProfile },

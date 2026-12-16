@@ -170,3 +170,17 @@ tr.clickable:hover td { background: var(--brand-2); }
 .item.sess.common { background: #fafbfc; }
 .insblock { margin: .2rem 0 .9rem; }
 .inshead { padding: .2rem .1rem .35rem; gap: .5rem; }
+
+/* assistant */
+.ailog { display: flex; flex-direction: column; gap: .6rem; margin: .6rem 0; }
+.aimsg { padding: .6rem .8rem; border-radius: 12px; max-width: 100%; overflow-wrap: anywhere; }
+.aimsg.user { align-self: flex-end; background: var(--brand); color: #fff; max-width: 85%; }
+.aimsg.model { background: #fff; border: 1px solid var(--line); }
+.aimsg.model p { margin: .3rem 0; }
+.aimsg.model h4 { margin: .5rem 0 .2rem; }
+.aimsg.model ul { margin: .3rem 0; padding-left: 1.2rem; }
+.aimsg .err { color: var(--bad); }
+.aitable { margin: .4rem 0; display: flex; flex-direction: column; gap: .3rem; align-items: flex-start; }
+.aitable .scroll { width: 100%; }
+.aiinput { display: flex; gap: .5rem; align-items: flex-end; position: sticky; bottom: 0; background: var(--bg); padding: .4rem 0; }
+.aiinput textarea { flex: 1; resize: vertical; }

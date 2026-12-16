@@ -10,7 +10,8 @@ A free web app for **STC**, a Lebanese TVET vocational training centre. The owne
 - **instructor attendance** through check-ins;
 - **reports** (monthly and annual trainee attendance, instructor attendance, section summary), exported to Excel;
 - **schedules** by instructor, course and room, each exportable to Excel (one or all at once);
-- the **daily situation report (DSR)** of each section: Staff DSR and Trainees DSR sheets in one Excel file.
+- the **daily situation report (DSR)** of each section: Staff DSR and Trainees DSR sheets in one Excel file;
+- an **AI assistant** (Gemini free tier through Firebase AI Logic) for statistics, reports and replacement suggestions.
 
 The interface is **English only**. Time is always **Asia/Beirut**.
 
@@ -41,6 +42,7 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 | `js/state.js` | cached state `S` (me, sections, courses, instructors, settings), role helpers, `liveStatus()` |
 | `js/timetable.js` | parser for the STC timetable workbook (sheets "Courses" and "Index") |
 | `js/xl.js` | lazy SheetJS loader, read workbook, `download()` an .xlsx (plain reports) |
+| `js/views/assistant.js` | AI assistant: builds a compact text of the data in scope (codes instead of names), calls `db.askAI`, renders Markdown, tables downloadable to Excel |
 | `js/xls.js` | lazy ExcelJS loader and helpers (`put`, `border`, `sheetName`, `saveBlob`, `shareFile` = phone share sheet) |
 | `js/app.js` | hash router (`#/board`, `#/today`, `#/schedules`, `#/daily[/DATE]`, `#/courses`, `#/course/CODE`, `#/attendance/CODE/DATE[/PERIOD]`, `#/reports`, `#/people`, `#/admin`, `#/profile`, `#/join/EMAIL` when signed out) |
 | `js/views/*.js` | one file per screen: auth (sign in, join, onboarding), board (courses + instructors with today's periods), today (My sessions + `weekGrid`), schedules (by instructor/course/room + Excel export), daily (DSR), attendance, courses (course page, timetable editing, trainee import), people (invites, accounts, add instructors), admin (sections, timetable import, DSR recipients), reports, profile |
@@ -83,6 +85,9 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 - **Timetables are edited only on the Schedules page** (Courses tab: tap a cell; Instructors tab: tap a period or an empty cell). Course pages show the timetable read only, with an "Edit in Schedules" link (`#/schedules/courses/CODE`).
 - **Administrators are managed from Profile** (admins only): the list of admins (n of 4), "+ Add administrator", and each admin's second role (senior of a section and/or a title such as Registrar). People → Accounts can still edit them too.
 - **Instructor periods count as completed by default.** On the Daily report the senior marks exceptions S or U, with a replacement and a remark. Saving (or downloading/sending) writes P for started periods with no check-in; periods that haven't started are not written.
+- **AI assistant** (tab "Assistant", for admin, seniors and staff): Firebase AI Logic with the **Gemini Developer API free tier** (Spark, no billing). SDK `https://www.gstatic.com/firebasejs/11.10.0/firebase-ai.js` (and `firebase-app-check.js`), loaded only when someone asks; the only Firebase call is `db.askAI()`. Model id in `meta/settings.aiModel` (default `AI_DEFAULT_MODEL` in config, editable on the Admin page because Google retires models). AI Logic setup enforces App Check: either `meta/settings.appCheckKey` = a reCAPTCHA v3 site key registered in App Check, or AI Logic set to Unenforced in the console.
+  - **Privacy:** no names are ever sent. Instructors become `I<n>`, trainees `T<n>`; names typed in a question are encoded before sending and codes in the answer decoded on the device. Free-tier prompts may be used by Google, so keep it that way.
+  - **Scope:** seniors send only their section's trainee/attendance data (the timetable and instructor list are centre-wide so replacements can come from anywhere); admin and staff send the whole centre. Context = periods, sections, instructors with load and subjects, whole weekly timetable, today's periods with check-ins, free instructors and free rooms per period today, trainee attendance per trainee over the chosen range (this month, last 3 months, academic year; Riot/OFF applied), instructor attendance this month. Built once and cached 10 minutes. There are no marks yet, so "results" means attendance results until grading is built.
 - The app can't send email (Spark). "Send report" uses the phone's share sheet with the file attached; on a computer it downloads the file and opens a `mailto:` to attach it.
 - Reports: Present % = P / days recorded. Rows with U ≥ 10 % are highlighted. The academic year runs September to August.
 
@@ -90,7 +95,8 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 - The app is deployed and working. The owner's account is the admin. Two staff invitations are waiting to be accepted. (The repository is public, so personal details belong in Firestore only, never here.)
 - Third phase (Dec 2026): section-focused views for seniors, own/common instructors, Normal/Riot/OFF days, faster Daily report (draws the periods first, trainee lists cached 5 min in `traineesOf()`), up to 4 admins with double roles.
 - Built (Dec 2026, second phase): schedules + Excel export, administrative staff role, adding instructors, seniors who teach, today's periods on the live board's Instructors tab, the Daily report (DSR).
-- **Next, as the owner asked:** a **Forms** tab for forms submitted to other staff members (planned, not built: see the plan in the PR of the second phase). Then subject progress tracking against syllabi, and possibly a free AI assistant (Firebase AI Logic with the Gemini Developer API free tier works on Spark).
+- Fourth phase (Dec 2026): AI assistant (Gemini free tier). The owner must switch on AI Logic in the Firebase console once (see Admin → AI assistant).
+- **Next, as the owner asked:** a **Forms** tab for forms submitted to other staff members (planned, not built: see the plan in the PR of the second phase). Then subject progress tracking against syllabi.
 - **Postponed by the owner:** grading (subject curriculum and hours; activities and exams with weights; marks out of 20 and the cumulative evaluation summary).
 - Ideas mentioned but not built: broadcast messages to course groups.
 
@@ -103,7 +109,7 @@ pip install playwright openpyxl     # Python side of the e2e test
 node tests/parse.test.mjs /path/to/STC_Timetable_2026-2027.xlsx   # parser check (file not in repo)
 python3 tests/e2e.py [/path/to/STC_Timetable_2026-2027.xlsx]      # full click-through; without a file it builds a fake one (tests/make_timetable.py)
 ```
-`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, adding an instructor, a staff (principal) invite, schedules and their Excel files, the join link, senior trainee import, instructor check-in and attendance, the board's instructor periods, senior edits and history, every report, the Daily report and its Excel file (checked with openpyxl), the principal's read-only access, and the mobile layout (no wider than 390 px). Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`, so review rule changes by hand.
+`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, adding an instructor, a staff (principal) invite, schedules and their Excel files, the join link, senior trainee import, instructor check-in and attendance, the board's instructor periods, senior edits and history, every report, the Daily report and its Excel file (checked with openpyxl), the AI assistant with a fake Gemini (`askAI` in `db-memory.js`; checks that no name is ever sent and that answers are decoded), the principal's read-only access, and the mobile layout (no wider than 390 px). Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`, so review rule changes by hand.
 
 ## Conventions
 - Plain JS, no framework. Build DOM with `h(tag, attrs, ...children)`. Wrap async button actions in `busy(btn, fn)`. Re-render the current screen with `window.dispatchEvent(new HashChangeEvent('hashchange'))`.
