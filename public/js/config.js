@@ -62,4 +62,4 @@ export const AI_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
 // Firebase App Check for AI Logic. The site key is public (it is sent to every browser anyway).
 // 'enterprise' = reCAPTCHA Enterprise (Google Cloud "Fraud Defense"), 'v3' = reCAPTCHA v3, 'off' = none.
-export const APP_CHECK_DEFAULT = { provider: 'enterprise', key: '6LclUEkuAAAAAJbhSI6tKWlp0NlFI90dfdop613Z' };
+export const APP_CHECK_DEFAULT = { provider: 'enterprise', key: '6LeRfEkuAAAAAIqb3w0xJtt-6T0jVx5yGA0WZRxD' };

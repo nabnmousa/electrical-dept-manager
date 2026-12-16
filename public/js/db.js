@@ -106,7 +106,27 @@ async function startAppCheck(appCheck = {}) {
 }
 // Admin page: "Test App Check". Returns '' when a token was obtained, else the error text.
 export async function testAppCheck(appCheck) {
-  try { await startAppCheck(appCheck); return appCheck.key && appCheck.provider !== 'off' ? '' : 'App Check is off.'; } catch (e) { return String(e.message || e); }
+  try { await startAppCheck(appCheck); return appCheck.key && appCheck.provider !== 'off' ? '' : 'App Check is off.'; } catch (e) {
+    return `${e.message || e}${await exchangeDetails(appCheck)}`;
+  }
+}
+// The SDK hides the server's reason for a failed token exchange. Repeat the exchange once by hand
+// (the same call the SDK makes) and return Google's own error text.
+async function exchangeDetails(appCheck) {
+  try {
+    if (appCheck.provider === 'v3') return '';
+    const g = window.grecaptcha?.enterprise;
+    if (!g) return ' — the reCAPTCHA Enterprise script did not load (blocked by the browser or an ad blocker?).';
+    await new Promise((r) => g.ready(r));
+    const token = await g.execute(appCheck.key, { action: 'fire_app_check' });
+    const { projectId, appId, apiKey } = firebaseConfig;
+    const res = await fetch(`https://content-firebaseappcheck.googleapis.com/v1/projects/${projectId}/apps/${appId}:exchangeRecaptchaEnterpriseToken?key=${apiKey}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ recaptcha_enterprise_token: token }),
+    });
+    if (res.ok) return ' — a second try worked; reload the app.';
+    const body = await res.json().catch(() => ({}));
+    return ` — Google says (${res.status}): ${body?.error?.message || res.statusText}`;
+  } catch (e) { return ` — (${e.message || e})`; }
 }
 export async function askAI({ model, system, history = [], prompt, appCheck = {}, onChunk }) {
   await startAppCheck(appCheck);
