@@ -254,7 +254,9 @@ export async function renderAssistant(main) {
     } catch (e) {
       console.error(e);
       answer.error = true;
-      answer.text = aiError(e);
+      // Show Google's own error text too (small), so a setup problem can be diagnosed from a screenshot.
+      const raw = String(e?.code ? `${e.code}: ${e.message}` : e?.message || e).replace(/\s+/g, ' ').slice(0, 300);
+      answer.text = `${aiError(e)}\n\nDetails: \`${raw.replace(/`/g, "'")}\``;
     }
     status.textContent = '';
     drawLog();
@@ -284,7 +286,7 @@ function aiError(e) {
   const m = String(e?.message || e);
   const fix = isAdmin() ? '' : ' Ask the administrator.';
   if (/api-not-enabled|not been used|disabled|SERVICE_DISABLED|AI Logic/i.test(m)) return `The assistant is not switched on yet. In the Firebase console open AI Logic, press Get started and choose the Gemini Developer API.${fix}`;
-  if (/app.?check|recaptcha/i.test(m)) return `Firebase App Check blocked the request. Check that the reCAPTCHA key on the Admin page is the one registered in App Check, and that nabnmousa.github.io is in the key's allowed domains.${fix}`;
+  if (/app.?check|recaptcha/i.test(m)) return `Firebase App Check blocked the request.${isAdmin() ? ' Quick fix: Firebase console → App Check → APIs → Firebase AI Logic → Unenforce, then choose "None" under App Check on the Admin page.' : fix}`;
   if (/not.?found|404|model/i.test(m) && /model/i.test(m)) return `The Gemini model "${aiModel()}" is not available. Choose another model on the Admin page.${fix}`;
   if (/429|quota|resource.?exhausted|rate/i.test(m)) return 'The free Gemini quota is used up for now. Try again in a minute (or tomorrow if the daily quota is reached).';
   if (/network|fetch|offline/i.test(m)) return 'No internet connection.';

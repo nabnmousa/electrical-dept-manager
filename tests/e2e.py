@@ -250,6 +250,8 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Saved.')
     st = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('meta/settings')))")
     assert st['aiModel'] == 'gemini-test-model' and st['aiModelChosen'] is True and st['appCheckProvider'] == 'enterprise', st
+    pg.click('button:has-text("Test App Check")')
+    pg.wait_for_selector('text=App Check works')
     msel.select_option('gemini-3.8-flash')
     pg.locator('label:has-text("Gemini model")').locator('xpath=..').locator('button:has-text("Save")').click()
     pg.wait_for_function("window.__store.get('meta/settings').aiModel === 'gemini-3.8-flash'")
