@@ -1,7 +1,7 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, modal, slug, beirut } from '../util.js';
 import { S, loadCore, instructorIdsOf, course, instructor } from '../state.js';
-import { DEFAULT_SECTIONS, COURSE_SECTION_OVERRIDES } from '../config.js';
+import { DEFAULT_SECTIONS, COURSE_SECTION_OVERRIDES, AI_DEFAULT_MODEL } from '../config.js';
 import { parseTimetable, SECTION_HINTS } from '../timetable.js';
 import { xlsx, readWorkbook } from '../xl.js';
 import { inviteForm } from './people.js';
@@ -40,7 +40,10 @@ export async function renderAdmin(main) {
     h('h3', null, '3. Daily report'),
     h('div', { class: 'card' }, dsrRecipients()),
 
-    h('h3', null, '4. Next steps'),
+    h('h3', null, '4. AI assistant'),
+    h('div', { class: 'card' }, aiSettings()),
+
+    h('h3', null, '5. Next steps'),
     h('ol', { class: 'small' },
       h('li', null, 'Assign a senior instructor to each section (they receive an invitation).'),
       h('li', null, 'Seniors invite their instructors from the People page and add phone numbers.'),
@@ -67,6 +70,22 @@ function dsrRecipients() {
   return h('div', { class: 'stack' },
     h('label', null, 'Send the daily situation report to', inp,
       h('span', { class: 'small muted' }, 'Email address(es), separated by commas. Senior instructors see this when they send their section’s report, and can change it there.')),
+    h('div', null, b));
+}
+
+function aiSettings() {
+  const model = h('input', { value: S.settings.aiModel || AI_DEFAULT_MODEL, placeholder: AI_DEFAULT_MODEL });
+  const key = h('input', { value: S.settings.appCheckKey || '', placeholder: 'reCAPTCHA v3 site key (optional)' });
+  const b = h('button', { class: 'small' }, 'Save');
+  b.addEventListener('click', () => busy(b, async () => {
+    await db.set('meta/settings', { aiModel: model.value.trim() || AI_DEFAULT_MODEL, appCheckKey: key.value.trim() }, true);
+    await loadCore(); toast('Saved.');
+  }));
+  return h('div', { class: 'stack' },
+    h('p', { class: 'small' }, 'The Assistant tab uses Google Gemini for free. To switch it on once: Firebase console → AI Services → AI Logic → Get started → choose the ', h('b', null, 'Gemini Developer API'), ' (no billing).'),
+    h('p', { class: 'small muted' }, 'That setup turns on App Check for AI Logic. Either paste a reCAPTCHA v3 site key below (registered in App Check for this web app), or set AI Logic to "Unenforced" in Firebase console → App Check → APIs.'),
+    h('label', null, 'Gemini model', model, h('span', { class: 'small muted' }, 'Change it if Google retires this model (see the AI Logic models page).')),
+    h('label', null, 'App Check reCAPTCHA v3 site key', key),
     h('div', null, b));
 }
 

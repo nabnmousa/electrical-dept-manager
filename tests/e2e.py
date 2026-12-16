@@ -190,6 +190,13 @@ with sync_playwright() as p:
     pg.wait_for_selector('table.tt')
     assert 'rana-new' in pg.evaluate("window.__store.get('courses/GE').instructorIds")
 
+    step('admin: AI assistant settings')
+    pg.click('nav >> text=Admin')
+    pg.locator('label:has-text("Gemini model") input').fill('gemini-test-model')
+    pg.locator('label:has-text("Gemini model")').locator('xpath=..').locator('button:has-text("Save")').click()
+    pg.wait_for_selector('text=Saved.')
+    assert pg.evaluate("window.__store.get('meta/settings').aiModel") == 'gemini-test-model'
+
     step('schedules: instructor grid + Excel export')
     pg.click('nav >> text=Schedules')
     pg.wait_for_selector('h2:text("Schedules")')
@@ -454,6 +461,44 @@ with sync_playwright() as p:
     assert 'U → Karim' in strip, strip
     signout()
 
+    step('senior: AI assistant (fake Gemini), names never sent')
+    signin_back = None
+    pg.click('text=I already have an account') if pg.locator('text=I already have an account').count() else None
+    pg.fill('input[type=email]', 'senior@stc.test'); pg.fill('input[type=password]', 'secret123')
+    pg.click('button:has-text("Sign in")')
+    pg.wait_for_selector('nav >> text=Assistant')
+    pg.click('nav >> text=Assistant')
+    pg.wait_for_selector('h2:text("Assistant")')
+    pg.click('.chip:has-text("most unauthorized absences")')
+    pg.wait_for_selector('.aimsg.model table')
+    sent = pg.evaluate("window.__lastAsk")
+    for name in ['Maya Darwish', 'Hadi Saleh', 'Ali Haidar', 'Issa', 'Nabil', 'Karim']:
+        assert name not in sent['system'] and name not in sent['prompt'], f'{name} was sent to the AI'
+    assert ' T1 ' in sent['system'] and ' I1 ' in sent['system']
+    assert 'EE | Electronics' in sent['system'] and 'AM | Auto Mechanics' not in sent['system'], 'a senior sends only their section'
+    assert 'FREE TODAY' in sent['system']
+    answer = pg.inner_text('.aimsg.model')
+    assert any(n in answer for n in ['Ali Haidar', 'Hadi Saleh', 'Maya Darwish', 'Omar Fakih', 'Nour Hamdan', 'Rami Khoury']), answer
+    assert ' T1 ' not in answer and not __import__('re').search(r'\bT\d+\b', answer), answer
+    with pg.expect_download() as d:
+        pg.click('.aimsg.model button:has-text("Download Excel")')
+    d.value.save_as('/tmp/shots/ai-table.xlsx')
+    xl = [c.value for row in openpyxl.load_workbook('/tmp/shots/ai-table.xlsx').active.iter_rows() for c in row if c.value is not None]
+    assert 'Trainee' in xl and any(isinstance(v, str) and ' ' in v and v[0].isupper() and 'report' not in v for v in xl), xl
+    pg.fill('.aiinput textarea', 'Who can replace Issa at P3 today?')
+    pg.click('.aiinput button:has-text("Ask")')
+    pg.wait_for_function("document.querySelectorAll('.aimsg.model').length === 2 && !document.querySelectorAll('.aimsg.model')[1].innerText.startsWith('…')")
+    prompt = pg.evaluate("window.__lastAsk.prompt")
+    assert 'Issa' not in prompt and __import__('re').search(r'replace I\d+ at P3', prompt), prompt
+    assert len(pg.evaluate("window.__lastAsk.history")) == 2
+    shot('16-assistant')
+    pg.evaluate("window.__aiError = '[400] Firebase AI Logic API has not been used in project'")
+    pg.fill('.aiinput textarea', 'hello')
+    pg.click('.aiinput button:has-text("Ask")')
+    pg.wait_for_selector('text=The assistant is not switched on yet')
+    pg.evaluate("window.__aiError = null")
+    signout()
+
     step('principal (staff) joins: read-only daily report and reports')
     signup('Head Principal', 'principal@stc.test')
     pg.click('text=I opened the link')
@@ -490,7 +535,7 @@ with sync_playwright() as p:
     b.close()
 
 srv.shutdown()
-real = [e for e in errors if 'favicon' not in e]
+real = [e for e in errors if 'favicon' not in e and 'has not been used in project' not in e]  # the AI error is on purpose
 print('\nERRORS:' if real else '\nNo console/page errors.')
 for e in real: print('  ', e)
 print('PASS')

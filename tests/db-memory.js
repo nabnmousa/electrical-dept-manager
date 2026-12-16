@@ -61,3 +61,15 @@ export async function batch(ops) { for (const o of ops) { if (o.op === 'delete')
 export const now = () => NOW;
 export const ts = (d) => new TS(d);
 export function toDate(v) { if (!v) return null; if (v instanceof TS) return v.d; if (v instanceof Date) return v; return new Date(v); }
+
+// Fake AI: records what would be sent, answers with a small table built from the context.
+export async function askAI({ model, system, history = [], prompt, onChunk }) {
+  window.__lastAsk = { model, system, history: [...history], prompt };
+  if (window.__aiError) throw new Error(window.__aiError);
+  const codes = [...new Set((system.match(/\bT\d+\b/g) || []))].slice(0, 2);
+  const ins = [...new Set((system.match(/\bI\d+\b/g) || []))].slice(0, 1);
+  const text = `Here is the answer to: ${prompt}\n\n| Trainee | U |\n|---|---|\n${codes.map((c, i) => `| ${c} | ${i + 1} |`).join('\n')}\n\nSuggested replacement: **${ins[0] || 'none'}**.`;
+  onChunk?.(text.slice(0, 20));
+  onChunk?.(text);
+  return text;
+}

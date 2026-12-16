@@ -48,3 +48,6 @@ export const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exce
 
 // At most this many administrator accounts. An admin can also lead a section and/or hold a staff title.
 export const MAX_ADMINS = 4;
+
+// AI assistant: default Gemini model (the admin can change it on the Admin page).
+export const AI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';

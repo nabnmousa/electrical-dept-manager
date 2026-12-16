@@ -84,3 +84,22 @@ export function toDate(v) {
   if (typeof v.seconds === 'number') return new Date(v.seconds * 1000);
   return new Date(v);
 }
+
+// ---------- AI assistant (Firebase AI Logic, Gemini Developer API free tier) ----------
+// Loaded only when someone asks a question. history: [{ role: 'user'|'model', parts: [{ text }] }]
+let appCheckOn = false;
+export async function askAI({ model, system, history = [], prompt, appCheckKey = '', onChunk }) {
+  if (appCheckKey && !appCheckOn) {
+    const { initializeAppCheck, ReCaptchaV3Provider } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-app-check.js');
+    initializeAppCheck(app, { provider: new ReCaptchaV3Provider(appCheckKey), isTokenAutoRefreshEnabled: true });
+    appCheckOn = true;
+  }
+  const { getAI, getGenerativeModel, GoogleAIBackend } = await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-ai.js');
+  const ai = getAI(app, { backend: new GoogleAIBackend() });
+  const m = getGenerativeModel(ai, { model, systemInstruction: system, generationConfig: { temperature: 0.2 } });
+  const chat = m.startChat({ history });
+  const res = await chat.sendMessageStream(prompt);
+  let text = '';
+  for await (const chunk of res.stream) { text += chunk.text(); onChunk?.(text); }
+  return text;
+}
