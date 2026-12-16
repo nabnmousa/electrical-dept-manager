@@ -1,6 +1,6 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, beirut, monthDays, weekdayOf, fmtDate, pct, byName, dayStart, DAY_NAMES } from '../util.js';
-import { S, manages, isAdmin, isStaff, sectionName, instructorName, slotsOn, course } from '../state.js';
+import { S, manages, isAdmin, isStaff, sectionName, instructorName, slotsOn, course, situationsOf, countedAttendance, mySectionOnly } from '../state.js';
 import { download } from '../xl.js';
 
 let tab = 'monthly';
@@ -10,7 +10,8 @@ function academicYearOf(dateStr) { const [y, m] = dateStr.split('-').map(Number)
 export async function renderReports(main) {
   const out = h('div');
   const tabs = [['monthly', 'Monthly attendance'], ['annual', 'Annual attendance'], ['instructors', 'Instructor attendance'], ['summary', 'Section summary']];
-  const managed = S.courses.filter((c) => manages(c.code) || isStaff());
+  const only = mySectionOnly();
+  const managed = S.courses.filter((c) => (only ? c.sectionId === only : manages(c.code) || isStaff()));
   mount(main,
     h('div', { class: 'page-head' }, h('h2', null, 'Reports')),
     h('div', { class: 'tabs' }, tabs.map(([id, label]) => h('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; renderReports(main); } }, label))),
@@ -24,12 +25,14 @@ export async function renderReports(main) {
 
 const courseSelect = (list, value) => h('select', null, list.map((c) => h('option', { value: c.code, selected: c.code === value }, `${c.code} – ${c.name}`)));
 
+// Attendance as counted: days set OFF on the Daily report are left out, and on Riot days U counts as S.
 async function loadCourse(code) {
-  const [trainees, att] = await Promise.all([
+  const [trainees, att, sits] = await Promise.all([
     db.list('trainees', [['courseCode', '==', code]]),
     db.list('attendance', [['courseCode', '==', code]]),
+    situationsOf(course(code)?.sectionId || ''),
   ]);
-  return { trainees: trainees.sort(byName), att: att.sort((a, b) => a.date.localeCompare(b.date)) };
+  return { trainees: trainees.sort(byName), att: countedAttendance(att, sits).sort((a, b) => a.date.localeCompare(b.date)) };
 }
 
 // Counts for one trainee over a set of attendance days.
@@ -116,14 +119,19 @@ function instructors(out, list) {
     const dates = monthDays(month.value).filter((d) => d <= today && d >= from);
     const checkins = await db.list('checkins', [['date', '>=', `${month.value}-01`], ['date', '<=', `${month.value}-31`]]);
     const ck = Object.fromEntries(checkins.map((c) => [c.id, c]));
+    const sits = Object.fromEntries(await Promise.all([...new Set(list.map((c) => c.sectionId || ''))].map(async (id) => [id, await situationsOf(id)])));
     // Every scheduled session this month (up to today) in the courses this person manages.
     const sessions = [];
     for (const d of dates) {
       const wd = weekdayOf(d);
       for (const c of list) for (const s of slotsOn(c, wd)) {
         if (!s.instructorId) continue;
+        const sit = sits[c.sectionId || '']?.[d];
+        if (sit === 'OFF') continue; // day not counted
         const id = `${d}_${c.code}_${s.period}`;
-        sessions.push({ id, date: d, c, s, status: ck[id]?.status || '' });
+        let status = ck[id]?.status || '';
+        if (sit === 'Riot' && status !== 'P') status = 'S'; // Riot: absences are authorized
+        sessions.push({ id, date: d, c, s, status });
       }
     }
     const per = {};

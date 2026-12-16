@@ -145,6 +145,29 @@ with sync_playwright() as p:
     pg.click('.modal button[aria-label=Close]')
     inv = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('invites/principal@stc.test')))")
     assert inv['role'] == 'staff' and inv['staffTitle'] == 'Principal', inv
+    # up to four admins; an admin can also lead a section and hold a title (double role)
+    def invite_admin(email, title='', section=''):
+        pg.click('button:has-text("+ Invite someone")')
+        pg.fill('.modal input[type=email]', email)
+        pg.locator('.modal label:has-text("Full name") input').fill(email.split('@')[0])
+        pg.locator('.modal label:has-text("Role") select').select_option('admin')
+        pg.locator('.modal label:has-text("Job title") select').select_option(title)
+        pg.locator('.modal label:has-text("Section") select').select_option(section)
+        pg.click('.modal button:has-text("Send invitation")')
+    invite_admin('admin2@stc.test', 'Principal', 'civil')
+    pg.wait_for_selector('.modal >> text=Send the invitation to admin2')
+    pg.click('.modal button[aria-label=Close]')
+    a2 = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('invites/admin2@stc.test')))")
+    assert a2['role'] == 'admin' and a2['staffTitle'] == 'Principal' and a2['sectionId'] == 'civil', a2
+    assert pg.evaluate("window.__store.get('sections/civil').seniorEmail") == 'admin2@stc.test'
+    for e in ['admin3@stc.test', 'admin4@stc.test']:
+        invite_admin(e)
+        pg.wait_for_selector(f'.modal >> text=Send the invitation to {e.split("@")[0]}')
+        pg.click('.modal button[aria-label=Close]')
+    invite_admin('admin5@stc.test')
+    pg.wait_for_selector('text=There can be at most 4 administrators.')
+    pg.click('.modal button[aria-label=Close]')
+    assert pg.evaluate("window.__store.has('invites/admin5@stc.test')") is False
     # give the new instructor a period from the course page
     pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/GE')
     pg.wait_for_selector('table.tt')
@@ -290,6 +313,45 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Attendance summary 2026-12')
     shot('11-report-summary')
 
+    step('senior: courses, schedules and board limited to the section')
+    pg.click('nav >> text=Courses')
+    pg.wait_for_selector('h3:text-is("Electrical")')
+    assert pg.locator('section h3').all_inner_texts() == ['Electrical'], pg.locator('section h3').all_inner_texts()
+    pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/AM')
+    pg.wait_for_selector('text=belongs to Mechanical 1')
+    pg.click('nav >> text=Schedules')
+    pg.wait_for_selector('h2:text("Schedules")')
+    assert pg.locator('.chips').count() == 0
+    load = pg.locator('table.plain').inner_text()
+    assert 'Teacher AM A' in load and 'common' in load and 'Mechanical 1' in load, load
+    assert 'Teacher LT A' not in load
+    pg.locator('label:has-text("Instructor") select').select_option('rana-new')
+    pg.wait_for_selector('h3:has-text("Rana New")')
+    thu_p7 = lambda: pg.locator('table.tt tbody tr').nth(3).locator('td').nth(6)
+    thu_p7().click()  # her GE period: clear it
+    pg.click('.modal button:has-text("Clear this period")')
+    pg.wait_for_selector('h3:has-text("Rana New")')
+    assert 'filled' not in (thu_p7().get_attribute('class') or '')
+    thu_p7().click()  # empty cell, GE is free then: give her the period again
+    pg.wait_for_selector('.modal >> text=Course (free at this time)')
+    assert pg.locator('.modal select option').all_inner_texts() == ['GE – General Electricity']
+    pg.click('.modal button:has-text("Next")')
+    pg.wait_for_selector('.modal label:has-text("Subject")')
+    assert pg.locator('.modal label:has-text("Instructor") select').input_value() == 'rana-new'
+    pg.locator('.modal label:has-text("Subject") input').fill('Extra workshop')
+    pg.click('.modal button:has-text("Save")')
+    pg.wait_for_selector('h3:has-text("Rana New")')
+    assert pg.locator('table.tt td.filled', has_text='Extra workshop').count() == 1
+    pg.click('nav >> text=Live board')
+    pg.click('.tabs >> text=Instructors')
+    pg.wait_for_selector('.pstrip')
+    am = pg.locator('.item', has_text='Teacher AM A')
+    assert 'common' in am.inner_text() and all('GE' in c for c in am.locator('.pchip').all_inner_texts()), am.inner_text()
+    nabil_chips = pg.locator('.item', has_text='Nabil').first.locator('.pchip').count()
+    expected = pg.evaluate("[...window.__store.entries()].filter(([k])=>k.startsWith('courses/')).flatMap(([,c])=>c.slots).filter(s=>s.day===1&&s.instructorId==='nabil').length")
+    assert nabil_chips == expected, (nabil_chips, expected)
+    pg.click('.tabs >> text=Courses')
+
     step('senior: daily report (staff + trainees) and Excel')
     tid = {r['name']: r['id'] for r in pg.evaluate("[...window.__store.entries()].filter(([k])=>k.startsWith('trainees/')).map(([k,v])=>({id:k.split('/')[1],name:v.name}))")}
     # the previous school day (Thursday 10 Dec): Ali was absent (U)
@@ -297,6 +359,12 @@ with sync_playwright() as p:
     pg.click('nav >> text=Daily report')
     pg.wait_for_selector('text=Staff DSR')
     assert pg.locator('.chips').count() == 0  # a senior sees only their section
+    nav = [t.strip() for t in pg.locator('nav a').all_inner_texts()]
+    assert [n.split()[-1] if False else n for n in nav][:5] == ['◉Live board', '☰Daily report', '▦Courses', '▥Schedules', '✓My sessions'] or \
+        [x[1:].strip() for x in nav[:5]] == ['Live board', 'Daily report', 'Courses', 'Schedules', 'My sessions'], nav
+    common = pg.locator('.sess.common', has_text='Teacher AM A')
+    assert common.count() > 0 and common.first.locator('.seg button').first.is_disabled()
+    assert pg.locator('h3:has-text("Common instructors")').count() == 1
     nabil_p1 = pg.locator('.sess', has_text='Nabil').filter(has_text='P1').first
     nabil_p1.locator('.seg button:has-text("U")').click()
     nabil_p1.locator('.extra select').select_option('karim')
@@ -319,7 +387,6 @@ with sync_playwright() as p:
     pg.wait_for_selector('text=Ali Haidar: Authorized absence.')
     assert pg.evaluate("([id]) => window.__store.get('attendance/EE_2026-12-10').daily[id]", [tid['Ali Haidar']]) == 'S'
     shot('14-daily-trainees')
-    pg.locator('label:has-text("Situation") input').fill('Normal day')
     with pg.expect_download() as d:
         pg.click('button:has-text("Download Excel")')
     d.value.save_as('/tmp/shots/dsr.xlsx')
@@ -327,13 +394,41 @@ with sync_playwright() as p:
     assert wb.sheetnames == ['Staff DSR', 'Trainees DSR'], wb.sheetnames
     st = wb['Staff DSR']
     vals = [c.value for row in st.iter_rows() for c in row if c.value is not None]
-    assert 'Electrical' in vals and 'Nabil' in vals and 'Karim' in vals and 'Normal day' in vals, vals
+    assert 'Electrical' in vals and 'Nabil' in vals and 'Karim' in vals and 'Normal' in vals, vals
+    assert 'Teacher AM A' not in vals, 'common instructors belong to their own section report'
     assert st['E7'].value == 1, st['E7'].value
     tr = wb['Trainees DSR']
     tvals = [c.value for row in tr.iter_rows() for c in row if c.value is not None]
     assert 'Maya Darwish' in tvals and 'Ali Haidar' in tvals and 'U (P2)' in tvals, tvals
-    dsr = pg.evaluate("JSON.parse(JSON.stringify(window.__store.get('dsr/2026-12-14_electrical')))")
-    assert dsr['situation'] == 'Normal day', dsr
+    assert pg.evaluate("window.__store.get('dsr/2026-12-14_electrical').downloadedAt") is not None
+
+    step('senior: Riot and OFF days')
+    pg.click('.seg.sit button:text-is("Riot")')
+    pg.wait_for_selector('text=Day set to Riot.')
+    assert pg.evaluate("window.__store.get('dsr/2026-12-14_electrical').situation") == 'Riot'
+    pg.click('.tabs >> text=Trainees DSR')
+    pg.wait_for_selector('text=Absent today')
+    assert 'S (P2)' in pg.inner_text('.main') and 'U (P2)' not in pg.inner_text('.main')
+    pg.click('nav >> text=Reports')
+    pg.click('.tabs >> text=Monthly attendance')
+    pg.click('button:has-text("Show")')
+    pg.wait_for_selector('text=EE – Electronics – attendance 2026-12')
+    heads = pg.locator('table.report th').all_inner_texts()
+    cells = pg.locator('table.report tr', has_text='Hadi Saleh').locator('td').all_inner_texts()
+    row = dict(zip(heads, cells))
+    assert row['Period S'] == '1' and row['Period U'] == '0', row  # period U counted as S on a Riot day
+    pg.click('nav >> text=Daily report')
+    pg.click('.seg.sit button:text-is("OFF")')
+    pg.wait_for_selector('text=Day set to OFF.')
+    pg.click('.tabs >> text=Staff DSR')
+    pg.wait_for_selector('text=OFF day: the periods are not counted.')
+    pg.click('nav >> text=Reports')
+    pg.click('button:has-text("Show")')
+    pg.wait_for_selector('table.report th:text-is("10")')
+    assert pg.locator('table.report th:text-is("14")').count() == 0, 'the OFF day is not counted'
+    pg.click('nav >> text=Daily report')
+    pg.click('.seg.sit button:text-is("Normal")')
+    pg.wait_for_selector('text=Day set to Normal.')
     pg.click('nav >> text=Live board')
     pg.click('.tabs >> text=Instructors')
     pg.wait_for_selector('.pstrip')

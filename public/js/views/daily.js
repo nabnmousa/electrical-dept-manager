@@ -1,9 +1,17 @@
 // Daily Situation Report (DSR) of a section: the instructors' periods (completed or not, replacement, remarks)
 // and the trainees absent today and on the previous school day. Exported as one Excel file with the
 // "Staff DSR" and "Trainees DSR" sheets, to download or send.
+//
+// Who edits what: a period is marked by the senior of the INSTRUCTOR's section (ownsPeriod). A section's
+// report lists its own instructors' periods (in any course) and, read only, the periods that "common"
+// instructors of other sections teach in its courses.
+// Day situation: Normal, Riot (absences count as authorized) or OFF (day not counted).
 import * as db from '../db.js';
 import { h, mount, busy, toast, beirut, fmtDate, dayStart, addDays, weekdayOf, toMin, DAY_NAMES, byName, pct } from '../util.js';
-import { S, isAdmin, isSenior, isStaff, sectionName, section, slotsOn, period, instructorName, canSee } from '../state.js';
+import {
+  S, isAdmin, isSenior, isStaff, sectionName, section, slotsOn, period, instructorName, canSee,
+  instructorSection, ownsPeriod, traineesOf, SITUATIONS, situationOf, effective, forgetSituations,
+} from '../state.js';
 import { CENTRE_NAME } from '../config.js';
 import { excel, toBlob, saveBlob, shareFile, put, border, sheetName, medium } from '../xls.js';
 
@@ -11,6 +19,7 @@ let secSel = '';
 let tab = 'staff';
 
 const ABS = { S: 'Authorized absence', U: 'Unauthorized absence' };
+const SIT_HELP = { Normal: 'Normal day', Riot: 'Riot: the day counts, every absence is authorized', OFF: 'OFF: the day is not counted' };
 const canEditSection = (sec) => isAdmin() || (isSenior() && S.me.sectionId === sec);
 const coursesOf = (sec) => S.courses.filter((c) => (c.sectionId || '') === sec);
 
@@ -31,79 +40,110 @@ function started(date, per, b = beirut()) {
   return !!p && b.minutes >= toMin(p.start);
 }
 
+// Check-ins of a day, kept for 20 s so that switching sections or tabs is instant.
+const ckCache = new Map();
+async function checkinsOn(date, fresh = false) {
+  const hit = ckCache.get(date);
+  if (!fresh && hit && Date.now() - hit.at < 20e3) return hit.rows;
+  const rows = await db.list('checkins', [['date', '==', date]]);
+  ckCache.set(date, { at: Date.now(), rows });
+  return rows;
+}
+
 // ---------- data ----------
-// Everything the report needs for one section and date.
-export async function loadSection(sec, date, checkinRows) {
-  const courses = coursesOf(sec);
-  const prev = prevSchoolDay(courses, date);
+// Fast part: the periods of the day (needs only the timetable and the check-ins).
+function sessionsFor(sec, date, checkinRows) {
   const wd = weekdayOf(date);
-  const ck = Object.fromEntries((checkinRows || await db.list('checkins', [['date', '==', date]])).map((r) => [r.id, r]));
-  const perCourse = await Promise.all(courses.map(async (c) => {
+  const ck = Object.fromEntries(checkinRows.map((r) => [r.id, r]));
+  return S.courses.flatMap((c) => slotsOn(c, wd).map((s) => ({ c, s }))).filter(({ c, s }) =>
+    (c.sectionId || '') === sec || instructorSection(s.instructorId, c) === sec).map(({ c, s }) => {
+    const id = `${date}_${c.code}_${s.period}`;
+    const k = ck[id];
+    return {
+      id, c, s, ck: k, status: k?.status || 'P', replacementId: k?.replacementId || '', remark: k?.remark || '',
+      own: instructorSection(s.instructorId, c) === sec, // one of this section's instructors
+      edit: ownsPeriod(s.instructorId, c) && instructorSection(s.instructorId, c) === sec,
+    };
+  }).sort((a, b) => (b.own - a.own) || a.c.code.localeCompare(b.c.code) || a.s.period - b.s.period);
+}
+
+// Slow part: trainee lists (cached) and the attendance of the day and of the previous school day.
+async function traineeData(sec, date, prev) {
+  return Promise.all(coursesOf(sec).map(async (c) => {
     const [trainees, att, attPrev] = await Promise.all([
-      db.list('trainees', [['courseCode', '==', c.code]]),
+      traineesOf(c.code),
       db.get(`attendance/${c.code}_${date}`),
       db.get(`attendance/${c.code}_${prev}`),
     ]);
-    return { c, trainees: trainees.sort(byName), att, attPrev, slots: slotsOn(c, wd) };
+    return { c, trainees: [...trainees].sort(byName), att, attPrev, slots: slotsOn(c, weekdayOf(date)) };
   }));
-  const sessions = perCourse.flatMap(({ c, slots }) => slots.map((s) => {
-    const id = `${date}_${c.code}_${s.period}`;
-    const k = ck[id];
-    return { id, c, s, ck: k, status: k?.status || 'P', replacementId: k?.replacementId || '', remark: k?.remark || '' };
-  }));
-  const dsr = await db.get(`dsr/${date}_${sec}`);
-  return { sec, date, prev, perCourse, sessions, dsr, situation: dsr?.situation || 'Normal' };
 }
 
-// Instructors with at least one period not completed, with their periods grouped by replacement.
-export function absentInstructors(sessions) {
+// Everything the report needs for one section and date (used for exports).
+export async function loadSection(sec, date, checkinRows) {
+  const prev = prevSchoolDay(coursesOf(sec), date);
+  const [ckRows, dsr, dsrPrev, perCourse] = await Promise.all([
+    checkinRows || checkinsOn(date), db.get(`dsr/${date}_${sec}`), db.get(`dsr/${prev}_${sec}`), traineeData(sec, date, prev),
+  ]);
+  return { sec, date, prev, perCourse, sessions: sessionsFor(sec, date, ckRows), dsr,
+    situation: situationOf(dsr?.situation), prevSituation: situationOf(dsrPrev?.situation) };
+}
+
+// This section's instructors with at least one period not completed, periods grouped by replacement.
+export function absentInstructors(sessions, situation = 'Normal') {
+  if (situation === 'OFF') return [];
   const by = new Map();
   for (const x of sessions) {
-    if (x.status === 'P' || !x.s.instructorId) continue;
+    if (!x.own || x.status === 'P' || !x.s.instructorId) continue;
     const r = by.get(x.s.instructorId) || { id: x.s.instructorId, name: instructorName(x.s.instructorId, x.s.instructor), list: [] };
     r.list.push(x);
     by.set(r.id, r);
   }
   return [...by.values()].sort(byName).map((r) => {
     const groups = new Map();
+    const many = new Set(r.list.map((y) => y.c.code)).size > 1;
     for (const x of r.list.sort((a, b) => a.s.period - b.s.period)) {
       const key = x.replacementId || '';
       const g = groups.get(key) || { replacement: key ? instructorName(key) : '—', periods: [] };
-      g.periods.push(`P${x.s.period}${r.list.some((y) => y.c.code !== x.c.code) ? ` ${x.c.code}` : ''}`);
+      g.periods.push(`P${x.s.period}${many ? ` ${x.c.code}` : ''}`);
       groups.set(key, g);
     }
-    const codes = [...new Set(r.list.map((x) => x.status))];
+    const codes = [...new Set(r.list.map((x) => effective(x.status, situation)))];
     const remarks = [...new Set(r.list.map((x) => x.remark).filter(Boolean))];
     return { ...r, groups: [...groups.values()], remark: [codes.map((c) => ABS[c]).join(' / '), ...remarks].join('. ') };
   });
 }
 
-// Trainee absences on a day: daily S/U, then those absent only in some periods.
-function absences(t, att) {
-  const v = att?.daily?.[t.id];
+// Trainee absences on a day (as counted that day): daily S/U, then those absent only in some periods.
+function absences(t, att, sit) {
+  if (sit === 'OFF') return null;
+  const v = effective(att?.daily?.[t.id], sit);
   if (v === 'S' || v === 'U') return { state: v, daily: true };
   const per = Object.entries(att?.periods || {}).filter(([, m]) => m[t.id] === 'S' || m[t.id] === 'U')
     .sort((a, b) => Number(a[0]) - Number(b[0]));
   if (!per.length) return null;
-  return { state: per.map(([p, m]) => `${m[t.id]} (P${p})`).join(', '), daily: false };
+  return { state: per.map(([p, m]) => `${effective(m[t.id], sit)} (P${p})`).join(', '), daily: false };
 }
 
 export function traineeSummary(data) {
-  const courses = data.perCourse.map(({ c, trainees, att, slots }) => {
+  const sit = data.situation;
+  const pc = data.perCourse || [];
+  const courses = pc.map(({ c, trainees, att, slots }) => {
     const active = trainees.filter((t) => t.status !== 'inactive');
-    const absent = active.filter((t) => absences(t, att)?.daily).length;
+    const absent = active.filter((t) => absences(t, att, sit)?.daily).length;
     return { c, total: active.length, absent, taken: !!att, hasSessions: slots.length > 0 };
   }).filter((x) => x.hasSessions || x.taken);
-  const today = data.perCourse.flatMap(({ c, trainees, att }) => trainees.filter((t) => t.status !== 'inactive')
-    .map((t) => ({ t, c, a: absences(t, att) })).filter((x) => x.a))
+  const today = pc.flatMap(({ c, trainees, att }) => trainees.filter((t) => t.status !== 'inactive')
+    .map((t) => ({ t, c, a: absences(t, att, sit) })).filter((x) => x.a))
     .sort((a, b) => (b.a.daily - a.a.daily) || a.c.code.localeCompare(b.c.code) || byName(a.t, b.t));
-  const yesterday = data.perCourse.flatMap(({ c, trainees, attPrev }) => trainees
-    .map((t) => ({ t, c, v: attPrev?.daily?.[t.id] })).filter((x) => x.v === 'S' || x.v === 'U'))
+  const yesterday = data.prevSituation === 'OFF' ? [] : pc.flatMap(({ c, trainees, attPrev }) => trainees
+    .map((t) => ({ t, c, raw: attPrev?.daily?.[t.id] })).filter((x) => x.raw === 'S' || x.raw === 'U')
+    .map((x) => ({ ...x, v: effective(x.raw, data.prevSituation) })))
     .sort((a, b) => a.c.code.localeCompare(b.c.code) || byName(a.t, b.t));
   const taken = courses.filter((x) => x.taken);
   const total = taken.reduce((n, x) => n + x.total, 0);
   const absent = taken.reduce((n, x) => n + x.absent, 0);
-  return { courses, today, yesterday, total, absent, rate: total ? (total - absent) / total : null };
+  return { courses, today, yesterday, total, absent, rate: total && sit !== 'OFF' ? (total - absent) / total : null };
 }
 
 // ---------- screen ----------
@@ -114,15 +154,21 @@ export async function renderDaily(main, date) {
   if (!secs.length) { mount(main, h('div', { class: 'card' }, 'No section yet.')); return; }
   if (!secs.some((s) => s.id === secSel)) secSel = (secs.find((s) => s.id === S.me.sectionId) || secs.find((s) => coursesOf(s.id).length) || secs[0]).id;
   const sec = secSel;
-  const edit = canEditSection(sec);
+  const editSec = canEditSection(sec);
+  const prev = prevSchoolDay(coursesOf(sec), date);
 
-  mount(main, h('div', { class: 'loading' }, 'Loading…'));
-  const checkinRows = await db.list('checkins', [['date', '==', date]]);
-  const [data, dsrs] = await Promise.all([loadSection(sec, date, checkinRows), db.list('dsr', [['date', '==', date]])]);
+  // 1) quick: periods, situation → draw right away
+  const [checkinRows, dsrs, dsrPrev] = await Promise.all([checkinsOn(date), db.list('dsr', [['date', '==', date]]), db.get(`dsr/${prev}_${sec}`)]);
+  const dsr = dsrs.find((d) => d.sectionId === sec) || null;
+  const data = { sec, date, prev, dsr, sessions: sessionsFor(sec, date, checkinRows), perCourse: null,
+    situation: situationOf(dsr?.situation), prevSituation: situationOf(dsrPrev?.situation) };
+  // 2) slower: trainees and attendance, loaded meanwhile
+  const ready = traineeData(sec, date, prev).then((pc) => { data.perCourse = pc; drawSummary(); if (tab === 'trainees') redraw(); return pc; });
+  ready.catch((e) => { console.error(e); toast('Could not load the trainees: ' + (e.message || e), 'err'); });
+
   const sentSecs = new Set(dsrs.filter((d) => d.sentAt || d.downloadedAt).map((d) => d.sectionId));
   const dirty = new Set();
 
-  const situation = h('input', { value: data.situation, disabled: !edit, placeholder: 'Normal' });
   const head = h('div', { class: 'page-head' },
     h('h2', null, 'Daily report'),
     h('div', { class: 'row wrap' },
@@ -133,25 +179,55 @@ export async function renderDaily(main, date) {
     h('button', { class: `chip ${s.id === sec ? 'on' : ''}`, onclick: () => { secSel = s.id; window.dispatchEvent(new HashChangeEvent('hashchange')); } },
       s.name, sentSecs.has(s.id) ? ' ✓' : ''))) : null;
 
+  // ---- day situation ----
+  const sitWrap = h('div');
+  const setSituation = async (v, all, btn) => busy(btn, async () => {
+    const who = S.me.name || S.me.email;
+    const targets = all ? S.sections.filter((s) => coursesOf(s.id).length).map((s) => s.id) : [sec];
+    await db.batch(targets.map((id) => ({ op: 'set', path: `dsr/${date}_${id}`, merge: true,
+      data: { date, sectionId: id, situation: v, updatedBy: S.user.uid, updatedByName: who, updatedAt: db.now() } })));
+    data.situation = v;
+    forgetSituations();
+    toast(all ? `${v} set for all sections.` : `Day set to ${v}.`);
+    drawSituation(); drawSummary(); redraw();
+  });
+  const drawSituation = () => {
+    mount(sitWrap,
+      h('div', { class: 'row wrap' }, h('b', { class: 'small' }, 'Day situation'),
+        h('div', { class: 'seg sit' }, SITUATIONS.map((v) => {
+          const btn = h('button', { class: `${v} ${data.situation === v ? 'on' : ''}`, disabled: !editSec || data.situation === v, title: SIT_HELP[v] }, v);
+          btn.onclick = () => setSituation(v, false, btn);
+          return btn;
+        })),
+        isAdmin() && data.situation !== 'Normal' ? (() => { const a = h('button', { class: 'small ghost' }, `Set ${data.situation} for all sections`); a.onclick = () => setSituation(data.situation, true, a); return a; })() : null),
+      h('div', { class: 'small muted' }, SIT_HELP[data.situation]));
+  };
+
   const body = h('div');
   const summaryBar = h('div', { class: 'summary' });
   const drawSummary = () => {
-    const absI = absentInstructors(data.sessions).length;
-    const ts = traineeSummary(data);
-    mount(summaryBar,
-      h('span', { class: `badge ${absI ? 'bad' : 'ok'}` }, `${absI} instructor(s) absent`),
-      h('span', { class: `badge ${ts.absent ? 'warn' : 'ok'}` }, `${ts.absent} trainee(s) absent`),
-      ts.rate !== null ? h('span', { class: 'badge idle' }, `Trainee attendance ${pct(ts.total - ts.absent, ts.total)} %`) : null,
-      ts.courses.some((x) => !x.taken && x.total) ? h('span', { class: 'badge bad' }, `Attendance not taken: ${ts.courses.filter((x) => !x.taken && x.total).map((x) => x.c.code).join(', ')}`) : null,
-      data.dsr?.sentAt ? h('span', { class: 'badge ok' }, `Sent by ${data.dsr.sentByName || ''}`) : null);
+    if (data.situation === 'OFF') { mount(summaryBar, h('span', { class: 'badge idle' }, 'OFF day: not counted')); return; }
+    const absI = absentInstructors(data.sessions, data.situation).length;
+    const parts = [h('span', { class: `badge ${absI ? 'bad' : 'ok'}` }, `${absI} instructor(s) absent`)];
+    if (!data.perCourse) parts.push(h('span', { class: 'badge idle' }, 'Loading trainees…'));
+    else {
+      const ts = traineeSummary(data);
+      parts.push(h('span', { class: `badge ${ts.absent ? 'warn' : 'ok'}` }, `${ts.absent} trainee(s) absent`),
+        ts.rate !== null ? h('span', { class: 'badge idle' }, `Trainee attendance ${pct(ts.total - ts.absent, ts.total)} %`) : null,
+        ts.courses.some((x) => !x.taken && x.total) ? h('span', { class: 'badge bad' }, `Attendance not taken: ${ts.courses.filter((x) => !x.taken && x.total).map((x) => x.c.code).join(', ')}`) : null);
+    }
+    if (data.situation === 'Riot') parts.push(h('span', { class: 'badge warn' }, 'Riot: absences count as authorized'));
+    if (data.dsr?.sentAt) parts.push(h('span', { class: 'badge ok' }, `Sent by ${data.dsr.sentByName || ''}`));
+    mount(summaryBar, parts);
   };
 
-  // Write the periods (changed ones, and unrecorded ones that have started, as "completed") and the situation.
+  // Write my periods (changed ones, and unrecorded ones that have started, as "completed").
   const saveAll = async () => {
-    if (!edit) return;
+    if (!editSec || data.situation === 'OFF') return 0;
     const ops = [];
     const who = S.me.name || S.me.email;
     for (const x of data.sessions) {
+      if (!x.edit) continue;
       const changed = dirty.has(x.id);
       if (!changed && (x.ck || !started(date, x.s.period))) continue;
       const fields = { status: x.status, replacementId: x.status === 'P' ? '' : x.replacementId, remark: x.remark, markedBy: who, markedAt: db.now() };
@@ -163,31 +239,28 @@ export async function renderDaily(main, date) {
         } });
       }
     }
-    const sit = situation.value.trim() || 'Normal';
-    if (sit !== (data.dsr?.situation || 'Normal') || ops.length) {
-      ops.push({ op: 'set', path: `dsr/${date}_${sec}`, merge: true, data: { date, sectionId: sec, situation: sit, updatedBy: S.user.uid, updatedByName: who, updatedAt: db.now() } });
-    }
     if (ops.length) await db.batch(ops);
-    for (const x of data.sessions) if (!x.ck && (dirty.has(x.id) || started(date, x.s.period))) x.ck = { id: x.id, status: x.status };
-    data.situation = sit;
+    for (const x of data.sessions) if (x.edit && (dirty.has(x.id) || (!x.ck && started(date, x.s.period)))) x.ck = { ...(x.ck || { id: x.id }), status: x.status, markedBy: who };
+    if (ops.length) ckCache.delete(date);
     dirty.clear();
     return ops.length;
   };
 
-  const drawStaff = () => staffTab(body, data, edit, date, dirty, drawSummary, saveAll);
-  const drawTrainees = () => traineesTab(body, data, edit, date);
   const tabs = h('div', { class: 'tabs' },
     h('button', { class: tab === 'staff' ? 'on' : '', onclick: () => { tab = 'staff'; redraw(); } }, 'Staff DSR'),
     h('button', { class: tab === 'trainees' ? 'on' : '', onclick: () => { tab = 'trainees'; redraw(); } }, 'Trainees DSR'));
   const redraw = () => {
     tabs.querySelectorAll('button').forEach((x, i) => x.classList.toggle('on', (i === 0) === (tab === 'staff')));
-    (tab === 'staff' ? drawStaff : drawTrainees)();
+    if (tab === 'staff') staffTab(body, data, editSec, date, dirty, drawSummary, saveAll);
+    else if (!data.perCourse) mount(body, h('div', { class: 'card muted' }, 'Loading trainees…'));
+    else traineesTab(body, data, editSec, date);
   };
 
   // ---- export ----
   const fileName = `DSR ${sectionName(sec)} ${date}.xlsx`;
   const build = async () => {
-    if (edit) await saveAll();
+    await saveAll();
+    await ready;
     const X = await excel();
     const wb = new X.Workbook();
     wb.creator = 'STC Management';
@@ -195,7 +268,7 @@ export async function renderDaily(main, date) {
     return toBlob(wb);
   };
   const markDone = async (fields) => {
-    if (!edit) return;
+    if (!editSec) return;
     await db.set(`dsr/${date}_${sec}`, { date, sectionId: sec, situation: data.situation, ...fields }, true);
   };
   const dl = h('button', { class: 'primary' }, 'Download Excel');
@@ -204,7 +277,7 @@ export async function renderDaily(main, date) {
     await markDone({ downloadedAt: db.now(), downloadedBy: S.user.uid });
     toast('Report downloaded.');
   }));
-  const to = h('input', { type: 'email', multiple: true, value: section(sec)?.dsrTo || S.settings.dsrTo || '', placeholder: 'principal@example.com' });
+  const to = h('input', { type: 'email', multiple: true, value: S.settings.dsrTo || '', placeholder: 'principal@example.com' });
   const send = h('button', { class: 'btn wa' }, 'Send report');
   send.addEventListener('click', () => busy(send, async () => {
     const blob = await build();
@@ -223,12 +296,13 @@ export async function renderDaily(main, date) {
   }));
   const all = isAdmin() || isStaff() ? h('button', { class: 'ghost' }, 'Download all sections') : null;
   all?.addEventListener('click', () => busy(all, async () => {
-    if (edit) await saveAll();
+    await saveAll();
     const X = await excel();
     const wb = new X.Workbook();
+    const rows = await checkinsOn(date, true);
     for (const s of S.sections) {
       if (!coursesOf(s.id).length) continue;
-      addSheets(wb, await loadSection(s.id, date, s.id === sec ? null : checkinRows), s.name + ' ');
+      addSheets(wb, await loadSection(s.id, date, rows), s.name + ' ');
     }
     saveBlob(await toBlob(wb), `DSR all sections ${date}.xlsx`);
     toast('Report downloaded.');
@@ -236,56 +310,63 @@ export async function renderDaily(main, date) {
 
   mount(main, head, secPick,
     h('div', { class: 'muted' }, `${sectionName(sec)} · ${fmtDate(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`),
-    h('div', { class: 'row wrap' }, h('label', { class: 'grow' }, 'Situation', situation)),
-    summaryBar, tabs, body,
+    sitWrap, summaryBar, tabs, body,
     h('h3', null, 'Report'),
     h('div', { class: 'card stack' },
       h('div', { class: 'small muted' }, 'One Excel file with the Staff DSR and Trainees DSR sheets. On a phone, "Send report" opens the share menu (Gmail, WhatsApp…) with the file attached. On a computer it downloads the file and opens an email to attach it to.'),
       h('label', null, 'Send to', to),
       h('div', { class: 'row wrap' }, dl, send, all)));
+  drawSituation();
   drawSummary();
   redraw();
 }
 
 function staffTab(body, data, edit, date, dirty, drawSummary, saveAll) {
+  if (data.situation === 'OFF') { mount(body, h('div', { class: 'card' }, 'OFF day: the periods are not counted.')); return; }
   if (!data.sessions.length) { mount(body, h('div', { class: 'card' }, `No periods on ${DAY_NAMES[weekdayOf(date)]} in this section.`)); return; }
-  const saveBtn = h('button', { class: 'primary', disabled: !edit }, 'Save periods');
+  const mineEditable = data.sessions.some((x) => x.edit);
+  const saveBtn = h('button', { class: 'primary', disabled: !edit || !mineEditable }, 'Save periods');
   saveBtn.addEventListener('click', () => busy(saveBtn, async () => { const n = await saveAll(); toast(n ? 'Saved.' : 'Nothing to save.'); staffTab(body, data, edit, date, dirty, drawSummary, saveAll); }));
   const insOptions = (val) => [h('option', { value: '' }, '— no replacement —'),
     ...S.instructors.filter((i) => !i.placeholder).map((i) => h('option', { value: i.id, selected: i.id === val }, i.name))];
 
   const row = (x) => {
     const p = period(x.s.period);
-    const wrap = h('div', { class: `item sess ${x.status === 'P' ? '' : 'bad'}` });
+    const can = edit && x.edit;
+    const wrap = h('div', { class: 'item sess' });
     const draw = () => {
       const seg = h('div', { class: 'seg' }, [['P', 'Completed'], ['S', 'S'], ['U', 'U']].map(([v, label]) =>
-        h('button', { class: `${v} ${x.status === v ? 'on' : ''}`, disabled: !edit, title: v === 'P' ? 'Period completed' : `Not completed: ${ABS[v]}`,
+        h('button', { class: `${v} ${x.status === v ? 'on' : ''}`, disabled: !can, title: v === 'P' ? 'Period completed' : `Not completed: ${ABS[v]}`,
           onclick: () => { x.status = v; dirty.add(x.id); draw(); drawSummary(); } }, label)));
-      wrap.className = `item sess ${x.status === 'P' ? 'ok' : 'bad'}`;
+      wrap.className = `item sess ${x.status === 'P' ? 'ok' : 'bad'} ${x.own ? '' : 'common'}`;
       mount(wrap,
         h('div', { class: 'pbox' }, h('b', null, `P${x.s.period}`), h('div', { class: 'tiny muted' }, p ? p.start : '')),
         h('div', { class: 'grow' },
           h('b', null, instructorName(x.s.instructorId, x.s.instructor)),
-          h('div', { class: 'small muted', dir: 'auto' }, `${x.s.subject} · ${x.s.room || ''}`),
+          !x.own ? h('span', { class: 'badge idle small' }, `common · ${sectionName(instructorSection(x.s.instructorId, x.c))}`) : null,
+          h('div', { class: 'small muted', dir: 'auto' }, `${x.c.code} · ${x.s.subject} · ${x.s.room || ''}`),
           h('div', { class: 'tiny' },
             x.ck?.status === 'P' && x.ck.uid && !x.ck.markedBy ? h('span', { class: 'badge ok' }, 'Checked in') : null,
-            !x.ck ? h('span', { class: 'badge idle' }, started(date, x.s.period) ? 'No check-in · completed by default' : 'Not started yet') : null,
-            x.ck?.markedBy ? h('span', { class: 'muted' }, ` set by ${x.ck.markedBy}`) : null)),
+            !x.ck ? h('span', { class: 'badge idle' }, !started(date, x.s.period) ? 'Not started yet' : x.own ? 'No check-in · completed by default' : 'No check-in yet') : null,
+            x.ck?.markedBy ? h('span', { class: 'muted' }, ` set by ${x.ck.markedBy}`) : null,
+            !x.own && x.status !== 'P' && x.replacementId ? h('span', null, ` · replaced by ${instructorName(x.replacementId)}`) : null,
+            !x.own ? h('div', { class: 'muted' }, 'Their own senior instructor records this period.') : null)),
         seg,
-        x.status !== 'P' ? h('div', { class: 'extra' },
-          h('select', { disabled: !edit, onchange: (e) => { x.replacementId = e.target.value; dirty.add(x.id); } }, insOptions(x.replacementId)),
-          h('input', { value: x.remark, disabled: !edit, placeholder: 'Remark (e.g. sick leave)', oninput: (e) => { x.remark = e.target.value; dirty.add(x.id); } })) : null);
+        x.status !== 'P' && x.own ? h('div', { class: 'extra' },
+          h('select', { disabled: !can, onchange: (e) => { x.replacementId = e.target.value; dirty.add(x.id); } }, insOptions(x.replacementId)),
+          h('input', { value: x.remark, disabled: !can, placeholder: 'Remark (e.g. sick leave)', oninput: (e) => { x.remark = e.target.value; dirty.add(x.id); } })) : null);
     };
     draw();
     return wrap;
   };
 
-  const byCourse = new Map();
-  for (const x of data.sessions) (byCourse.get(x.c.code) || byCourse.set(x.c.code, []).get(x.c.code)).push(x);
+  const groups = [
+    ['Our instructors', data.sessions.filter((x) => x.own)],
+    ['Common instructors (from other sections) in our courses', data.sessions.filter((x) => !x.own)],
+  ].filter(([, l]) => l.length);
   mount(body,
     h('p', { class: 'small muted' }, 'Every period counts as completed unless you mark it S (authorized absence) or U (unauthorized). Add the replacement instructor if someone covered it. Periods with no check-in are saved as completed when you save or send the report.'),
-    [...byCourse.entries()].map(([code, list]) => [h('h3', null, code, h('span', { class: 'small muted' }, `  ${list[0].c.name}`)),
-      h('div', { class: 'list' }, list.map(row))]),
+    groups.map(([title, list]) => [h('h3', null, title), h('div', { class: 'list' }, list.map(row))]),
     h('div', { class: 'row sticky-actions' }, saveBtn));
 }
 
@@ -296,13 +377,13 @@ function traineesTab(body, data, edit, date) {
     await db.set(`attendance/${id}`, { courseCode: x.c.code, date: data.prev, dayStart: db.ts(dayStart(data.prev)), daily: { [x.t.id]: v },
       updatedBy: S.user.uid, updatedByName: S.me.name || S.me.email, updatedAt: db.now() }, true);
     await db.add(`attendance/${id}/log`, { courseCode: x.c.code, by: S.user.uid, byName: S.me.name || S.me.email, at: db.now(), detail: `Day ${x.t.name} → ${v} (daily report)` });
-    x.v = v;
     const p = data.perCourse.find((y) => y.c.code === x.c.code);
     p.attPrev = { ...(p.attPrev || {}), daily: { ...(p.attPrev?.daily || {}), [x.t.id]: v } };
     toast(`${x.t.name}: ${ABS[v]}.`);
     traineesTab(body, data, edit, date);
   });
   mount(body,
+    data.situation === 'OFF' ? h('div', { class: 'card' }, 'OFF day: trainee attendance is not counted.') : null,
     h('div', { class: 'scroll' }, h('table', { class: 'plain' },
       h('thead', null, h('tr', null, h('th', null, 'Course'), h('th', null, 'Absent'), h('th', null, 'Trainees'), h('th', null, ''))),
       h('tbody', null, ts.courses.map((x) => h('tr', null,
@@ -317,10 +398,11 @@ function traineesTab(body, data, edit, date) {
       h('div', { class: 'grow', dir: 'auto' }, h('b', null, x.t.name), h('div', { class: 'small muted' }, x.c.code)),
       h('span', { class: `badge ${x.a.state === 'S' ? 'warn' : 'bad'}` }, x.a.daily ? ABS[x.a.state] : `Periods: ${x.a.state}`)))) : h('p', { class: 'muted' }, 'No absent trainees recorded.'),
     h('h3', null, `Absent on ${fmtDate(data.prev)} (${ts.yesterday.length})`),
+    data.prevSituation !== 'Normal' ? h('p', { class: 'small' }, h('span', { class: 'badge warn' }, data.prevSituation), ' ', SIT_HELP[data.prevSituation]) : null,
     h('p', { class: 'small muted' }, 'How each absence of the previous school day is considered. Change it when a trainee brings an excuse.'),
     ts.yesterday.length ? h('div', { class: 'list' }, ts.yesterday.map((x) => {
-      const bS = h('button', { class: `small ${x.v === 'S' ? 'primary' : ''}`, disabled: !edit || x.v === 'S' }, 'S');
-      const bU = h('button', { class: `small ${x.v === 'U' ? 'danger' : ''}`, disabled: !edit || x.v === 'U' }, 'U');
+      const bS = h('button', { class: `small ${x.raw === 'S' ? 'primary' : ''}`, disabled: !edit || x.raw === 'S' }, 'S');
+      const bU = h('button', { class: `small ${x.raw === 'U' ? 'danger' : ''}`, disabled: !edit || x.raw === 'U' }, 'U');
       bS.onclick = () => setPrev(x, 'S', bS); bU.onclick = () => setPrev(x, 'U', bU);
       return h('div', { class: 'item' },
         h('div', { class: 'grow', dir: 'auto' }, h('b', null, x.t.name), h('div', { class: 'small muted' }, `${x.c.code} · ${ABS[x.v]}`)), bS, bU);
@@ -328,17 +410,17 @@ function traineesTab(body, data, edit, date) {
 }
 
 function summaryText(data) {
-  const absI = absentInstructors(data.sessions);
+  if (data.situation === 'OFF') return `Daily Situation Report – ${sectionName(data.sec)} – ${DAY_NAMES[weekdayOf(data.date)]} ${data.date}\nSituation: OFF (day not counted)`;
+  const absI = absentInstructors(data.sessions, data.situation);
   const ts = traineeSummary(data);
   return [
     `Daily Situation Report – ${sectionName(data.sec)} – ${DAY_NAMES[weekdayOf(data.date)]} ${data.date}`,
-    `Situation: ${data.situation}`,
+    `Situation: ${data.situation}${data.situation === 'Riot' ? ' (absences authorized)' : ''}`,
     `Instructors absent: ${absI.length}${absI.length ? ' (' + absI.map((r) => `${r.name}: ${r.list.map((x) => 'P' + x.s.period).join(', ')}`).join('; ') + ')' : ''}`,
     `Trainees absent: ${ts.absent} of ${ts.total}${ts.rate !== null ? ` (attendance ${pct(ts.total - ts.absent, ts.total)} %)` : ''}`,
   ].join('\n');
 }
 
-// ---------- Excel (layout of the STC DSR form) ----------
 const TNR = (size = 12, bold = false, extra = {}) => ({ name: 'Times New Roman', size, bold, ...extra });
 const C = { horizontal: 'center', vertical: 'middle', wrapText: true };
 const L = { horizontal: 'left', vertical: 'middle', wrapText: true };
@@ -356,7 +438,7 @@ function header(ws, data, situationRow) {
     put(ws, `A${situationRow}`, 'I -', { font: TNR(12, true), alignment: C });
     put(ws, `B${situationRow}`, 'Situation :', { font: TNR(12, true) });
   } else put(ws, 'B5', 'Situation :', { font: TNR(12, true) });
-  put(ws, situationRow ? `C${situationRow}:F${situationRow}` : 'C5:E5', data.situation, { font: TNR(12), alignment: L });
+  put(ws, situationRow ? `C${situationRow}:F${situationRow}` : 'C5:E5', { Normal: 'Normal', Riot: 'Riot (absences authorized)', OFF: 'OFF (day not counted)' }[data.situation], { font: TNR(12), alignment: L });
 }
 
 function setup(ws) {
@@ -378,7 +460,7 @@ function staffSheet(ws, data) {
   setup(ws);
   ws.columns = [6, 12, 12, 12, 8, 14, 8, 11, 18].map((width) => ({ width }));
   header(ws, data, 6);
-  const absent = absentInstructors(data.sessions);
+  const absent = absentInstructors(data.sessions, data.situation);
   put(ws, 'A7', 'II -', { font: TNR(12, true), alignment: C });
   put(ws, 'B7:D7', "Instructors' Attendance : ", { font: TNR(12, true) });
   put(ws, 'E7', absent.length, { font: TNR(12, true), alignment: C });
@@ -430,7 +512,7 @@ function staffSheet(ws, data) {
   const tot = r;
   r++;
   put(ws, `A${r}:D${r}`, 'Attendance percentage', { font: TNR(12, true), alignment: { horizontal: 'right', vertical: 'middle' } });
-  put(ws, `E${r}`, ts.total ? { formula: `(D${tot}-C${tot})/D${tot}`, result: ts.rate } : '', { font: TNR(12, true), alignment: C, numFmt: '0.0%' });
+  put(ws, `E${r}`, data.situation === 'OFF' ? 'OFF' : ts.rate !== null ? { formula: `(D${tot}-C${tot})/D${tot}`, result: ts.rate } : '', { font: TNR(12, true), alignment: C, numFmt: '0.0%' });
   border(ws, `A${top}:D${r}`, medium);
   ws.getCell(`E${r}`).border = { top: medium, left: medium, bottom: medium, right: medium };
   signature(ws, r + 2, data);

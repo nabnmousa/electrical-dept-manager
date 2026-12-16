@@ -30,9 +30,10 @@ export const isStaff = () => S.me?.role === 'staff';
 export const seesAll = () => isAdmin() || isStaff();
 export const canReport = () => isManager() || isStaff();
 
+// An admin can play a second role: senior of a section and/or a staff title (e.g. Principal).
 export function roleLabel(u = S.me) {
   if (!u) return '';
-  if (u.role === 'admin') return 'Admin';
+  if (u.role === 'admin') return ['Admin', u.staffTitle, u.sectionId ? `Senior ${section(u.sectionId)?.name || u.sectionId}` : ''].filter(Boolean).join(' · ');
   if (u.role === 'senior') return 'Senior instructor';
   if (u.role === 'staff') return u.staffTitle || 'Staff';
   return 'Instructor';
@@ -101,4 +102,59 @@ export function slotOpen(slot, b = beirut()) {
   const p = period(slot.period);
   if (!p) return false;
   return b.minutes >= toMin(p.start) - EARLY_MINUTES;
+}
+
+// The section an instructor belongs to (their own, else the course's). "Common" instructors are those
+// of another section who teach in this one.
+export function instructorSection(id, c = null) {
+  return instructor(id)?.sectionId || c?.sectionId || '';
+}
+// May I mark this period completed / not completed and set a replacement? Only the senior of the
+// instructor's own section (or an admin).
+export function ownsPeriod(instructorId, c) {
+  return isAdmin() || (isSenior() && !!S.me.sectionId && instructorSection(instructorId, c) === S.me.sectionId);
+}
+// The section a senior is limited to ('' for admin, staff and instructors).
+export const mySectionOnly = () => (isSenior() ? S.me.sectionId || '' : '');
+
+// ---------- trainee lists, cached for a few minutes (they rarely change; saves reads and time) ----------
+const traineeCache = new Map();
+export async function traineesOf(code, maxAgeMs = 5 * 60e3) {
+  const hit = traineeCache.get(code);
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.rows;
+  const p = db.list('trainees', [['courseCode', '==', code]]);
+  traineeCache.set(code, { at: Date.now(), rows: p });
+  try { const rows = await p; traineeCache.set(code, { at: Date.now(), rows }); return rows; }
+  catch (e) { traineeCache.delete(code); throw e; }
+}
+export function forgetTrainees(code) { if (code) traineeCache.delete(code); else traineeCache.clear(); }
+
+// ---------- day situation (Daily report): Normal | Riot (absences count as authorized) | OFF (day not counted) ----------
+export const SITUATIONS = ['Normal', 'Riot', 'OFF'];
+export const situationOf = (v) => (v === 'Riot' || v === 'OFF' ? v : 'Normal');
+// Non-normal days of a section: { 'YYYY-MM-DD': 'Riot'|'OFF' }. Equality query only (no index), cached 1 min.
+const sitCache = new Map();
+export async function situationsOf(sectionId) {
+  const hit = sitCache.get(sectionId);
+  if (hit && Date.now() - hit.at < 60e3) return hit.map;
+  const rows = await db.list('dsr', [['sectionId', '==', sectionId || '']]);
+  const map = {};
+  for (const r of rows) { const v = situationOf(r.situation); if (v !== 'Normal') map[r.date] = v; }
+  sitCache.set(sectionId, { at: Date.now(), map });
+  return map;
+}
+export function forgetSituations() { sitCache.clear(); }
+// Attendance docs as counted: OFF days dropped, U turned into S on Riot days.
+export function countedAttendance(att, sits) {
+  return att.filter((d) => sits[d.date] !== 'OFF').map((d) => {
+    if (sits[d.date] !== 'Riot') return d;
+    const fix = (m) => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [k, v === 'U' ? 'S' : v]));
+    return { ...d, daily: fix(d.daily), periods: Object.fromEntries(Object.entries(d.periods || {}).map(([p, m]) => [p, fix(m)])) };
+  });
+}
+// Code as counted on a given day: OFF days are skipped (null), on Riot days U counts as S.
+export function effective(code, sit) {
+  if (sit === 'OFF') return null;
+  if (sit === 'Riot' && code === 'U') return 'S';
+  return code;
 }

@@ -1,6 +1,6 @@
 import * as db from '../db.js';
 import { h, mount, beirut, waLink, fmtDate, toMin, isGroupLink } from '../util.js';
-import { S, liveStatus, instructorName, instructor, sectionName, canSee, slotsOn, period } from '../state.js';
+import { S, liveStatus, instructorName, instructor, sectionName, canSee, slotsOn, period, instructorSection } from '../state.js';
 
 const LABEL = {
   in: ['In session', 'ok'],
@@ -13,10 +13,15 @@ const LABEL = {
   off: ['No classes today', 'idle'],
 };
 
-let filter = 'all';
+let filter = null; // section chip; starts on my own section
+let filterOwner = '';
 let tab = 'courses';
 
 export async function renderBoard(main) {
+  if (filter === null || filterOwner !== S.user.uid) {
+    filterOwner = S.user.uid;
+    filter = S.sections.some((x) => x.id === S.me.sectionId) ? S.me.sectionId : 'all';
+  }
   let checkins = {};
   const body = h('div');
   const clock = h('span', { class: 'clock' });
@@ -36,7 +41,7 @@ export async function renderBoard(main) {
       mount(body, h('div', { class: 'card' }, 'No timetable yet. The administrator imports it from the Admin page.'));
       return;
     }
-    const content = tab === 'courses' ? courseGrid(courses, checkins, b) : instructorList(courses, checkins, b);
+    const content = tab === 'courses' ? courseGrid(courses, checkins, b) : instructorList(filter, checkins, b);
     const counts = courses.reduce((acc, c) => { const st = liveStatus(c, checkins, b).state; acc[st] = (acc[st] || 0) + 1; return acc; }, {});
     mount(body, tabs, chips,
       h('div', { class: 'summary' },
@@ -91,12 +96,15 @@ function courseGrid(courses, checkins, b) {
   }));
 }
 
-function instructorList(courses, checkins, b) {
-  const codes = new Set(courses.map((c) => c.code));
+// With a section chip on: the section's own instructors with ALL their periods today (in any section),
+// then "common" instructors of other sections with their periods in this section's courses only.
+function instructorList(sec, checkins, b) {
+  const today = S.courses.flatMap((c) => slotsOn(c, b.weekday).map((s) => ({ ...s, c })));
   const rows = S.instructors.map((ins) => {
-    const mine = S.courses.filter((c) => codes.has(c.code))
-      .flatMap((c) => slotsOn(c, b.weekday).filter((s) => s.instructorId === ins.id).map((s) => ({ ...s, c })))
-      .sort((x, y) => x.period - y.period);
+    const all = today.filter((s) => s.instructorId === ins.id);
+    if (!all.length) return null;
+    const own = sec === 'all' || instructorSection(ins.id) === sec;
+    const mine = (own ? all : all.filter((s) => (s.c.sectionId || '') === sec)).sort((x, y) => x.period - y.period);
     if (!mine.length) return null;
     const cur = mine.find((s) => { const p = period(s.period); return p && b.minutes >= toMin(p.start) && b.minutes < toMin(p.end); });
     const next = mine.find((s) => { const p = period(s.period); return p && toMin(p.start) > b.minutes; });
@@ -110,15 +118,17 @@ function instructorList(courses, checkins, b) {
       else if (b.minutes >= toMin(p.start) + 10) { state = 'bad'; text = `Should be in ${cur.c.code} (${cur.room}) — not checked in`; }
       else { state = 'warn'; text = `Starting ${cur.c.code} in ${cur.room}`; }
     }
-    return { ins, state, text, mine };
+    return { ins, state, text, mine, common: !own };
   }).filter(Boolean);
   if (!rows.length) return h('div', { class: 'card' }, 'No instructor has sessions today.');
   const order = { bad: 0, warn: 1, ok: 2, idle: 3 };
-  rows.sort((a, b2) => order[a.state] - order[b2.state] || a.ins.name.localeCompare(b2.ins.name));
+  rows.sort((a, b2) => (a.common - b2.common) || order[a.state] - order[b2.state] || a.ins.name.localeCompare(b2.ins.name));
   return h('div', { class: 'list' }, rows.map((r) =>
     h('div', { class: `item ${r.state}` },
       h('span', { class: `dot ${r.state}` }),
-      h('div', { class: 'grow' }, h('b', null, r.ins.name), h('div', { class: 'small muted' }, r.text, ` · ${r.mine.length} period(s) today`),
+      h('div', { class: 'grow' }, h('b', null, r.ins.name),
+        r.common ? h('span', { class: 'badge idle small' }, `common · ${sectionName(instructorSection(r.ins.id))}`) : null,
+        h('div', { class: 'small muted' }, r.text, ` · ${r.mine.length} period(s) ${r.common ? 'here ' : ''}today`),
         h('div', { class: 'pstrip' }, r.mine.map((s) => periodChip(s, checkins, b)))),
       waBtn(r.ins.phone, `Hello ${r.ins.name},`))));
 }

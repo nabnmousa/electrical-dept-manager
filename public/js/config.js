@@ -45,3 +45,6 @@ export const STAFF_TITLES = ['Principal', 'Admin officer', 'Registrar', 'Student
 // ExcelJS writes styled workbooks (borders, merged cells) for the daily report and timetables.
 // Loaded only when someone downloads one.
 export const EXCELJS_URL = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+
+// At most this many administrator accounts. An admin can also lead a section and/or hold a staff title.
+export const MAX_ADMINS = 4;

@@ -1,7 +1,7 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, modal, waLink, byName, slug } from '../util.js';
 import { S, isAdmin, isSenior, sectionName, instructor, loadCore, roleLabel } from '../state.js';
-import { STAFF_TITLES } from '../config.js';
+import { STAFF_TITLES, MAX_ADMINS } from '../config.js';
 
 export async function renderPeople(main) {
   const [invites, users] = await Promise.all([db.list('invites'), db.list('users')]);
@@ -50,6 +50,7 @@ export async function renderPeople(main) {
     })) : h('p', { class: 'muted' }, 'No invitations yet.'),
 
     h('h3', null, 'Accounts'),
+    admin ? h('p', { class: 'small muted' }, `Administrators: ${users.filter((u) => u.role === 'admin').length} of ${MAX_ADMINS}. An administrator can also lead a section and hold a job title (e.g. Principal).`) : null,
     h('div', { class: 'list' }, visibleUsers.map((u) => h('div', { class: 'item' },
       h('div', { class: 'grow' }, h('b', null, u.name), ' ', h('span', { class: 'small muted' }, u.email),
         h('div', { class: 'small' }, roleLabel(u), u.sectionId ? ` · ${sectionName(u.sectionId)}` : '', u.instructorId ? ` · teaches as: ${instructor(u.instructorId)?.name || u.instructorId}` : '')),
@@ -66,13 +67,31 @@ function roleSelect(value) {
   const roles = isAdmin() ? ['instructor', 'senior', 'staff', 'admin'] : ['instructor'];
   return h('select', null, roles.map((r) => h('option', { value: r, selected: r === value }, roleName(r))));
 }
-// Job title of administrative staff; shown only when the role is "staff".
+// Job title: required for administrative staff, optional for an admin who also holds a post (double role).
 function titleField(role, value) {
-  const sel = h('select', null, STAFF_TITLES.map((t) => h('option', { value: t, selected: t === value }, t)));
+  const sel = h('select', null, h('option', { value: '' }, '— none —'), STAFF_TITLES.map((t) => h('option', { value: t, selected: t === value }, t)));
   const label = h('label', null, 'Job title', sel);
-  const sync = () => { label.style.display = role.value === 'staff' ? '' : 'none'; };
+  const sync = () => {
+    label.style.display = role.value === 'staff' || role.value === 'admin' ? '' : 'none';
+    if (role.value === 'staff' && !sel.value) sel.value = STAFF_TITLES[0];
+  };
   role.addEventListener('change', sync); sync();
-  return { label, sel };
+  return { label, sel, value: () => (role.value === 'staff' || role.value === 'admin' ? sel.value : '') };
+}
+// Section hint changes with the role: an admin may also lead a section (double role).
+function sectionLabel(role, sec) {
+  const hint = h('span', { class: 'small muted' });
+  const sync = () => { hint.textContent = role.value === 'admin' ? 'Optional: the section this administrator also leads as senior instructor.' : ''; };
+  role.addEventListener('change', sync); sync();
+  return h('label', null, 'Section', sec, hint);
+}
+// Room for one more administrator? (accounts + waiting invitations, not counting this email)
+async function adminRoom(email) {
+  const [users, invites] = await Promise.all([db.list('users'), db.list('invites')]);
+  const emails = new Set([...users.filter((u) => u.role === 'admin').map((u) => u.email),
+    ...invites.filter((i) => i.role === 'admin' && !users.some((u) => u.email === i.id)).map((i) => i.id)]);
+  emails.delete(email);
+  return emails.size < MAX_ADMINS;
 }
 
 // Create a new instructor name (someone not in the imported timetable, e.g. a new teacher or a senior who teaches).
@@ -109,14 +128,14 @@ export function inviteForm(pre) {
   const email = h('input', { type: 'email', placeholder: 'name@example.com' });
   const name = h('input', { value: pre?.name || '' });
   const role = roleSelect(pre?.role || 'instructor');
-  const title = titleField(role, pre?.staffTitle || STAFF_TITLES[0]);
+  const title = titleField(role, pre?.staffTitle || '');
   const sec = sectionSelect(pre?.sectionId ?? (S.me.sectionId || ''));
   const insBox = instructorSelect(pre?.instructorId || '');
   const ins = { value: '' };
   const phone = h('input', { type: 'tel', value: pre?.phone || '', placeholder: '03 123456' });
   modal('Invite someone', h('div', { class: 'stack' },
     h('label', null, 'Email', email), h('label', null, 'Full name', name), h('label', null, 'Role', role), title.label,
-    h('label', null, 'Section', sec),
+    sectionLabel(role, sec),
     h('label', null, 'Teaches as (name in the timetable)', insBox, h('span', { class: 'small muted' }, 'Links the account to their periods, so they can start sessions and take attendance. A senior instructor who also teaches needs this too.')),
     h('label', null, 'Phone (WhatsApp)', phone)),
   [{ label: 'Send invitation', class: 'primary', onClick: async () => {
@@ -124,8 +143,9 @@ export function inviteForm(pre) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { toast('Enter a valid email.', 'err'); return false; }
     if (role.value === 'senior' && !sec.value) { toast('Choose the section this senior instructor manages.', 'err'); return false; }
     if (insBox.sel.value === '__new' && !isAdmin() && !(isSenior() && sec.value === S.me.sectionId)) { toast('Only the administrator can add a name for another section.', 'err'); return false; }
+    if (role.value === 'admin' && !(await adminRoom(e))) { toast(`There can be at most ${MAX_ADMINS} administrators.`, 'err'); return false; }
     ins.value = await insBox.resolve(sec.value);
-    const staffTitle = role.value === 'staff' ? title.sel.value : '';
+    const staffTitle = title.value();
     const existing = (await db.list('users')).find((u) => String(u.email || '').toLowerCase() === e);
     if (existing) {
       if (!isAdmin()) { toast(`${e} already has an account. Ask the administrator to change it.`, 'err'); return false; }
@@ -134,7 +154,7 @@ export function inviteForm(pre) {
       if (name.value.trim()) upd.name = name.value.trim();
       const ops = [{ op: 'update', path: `users/${existing.id}`, data: upd }];
       if (ins.value && phone.value.trim()) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
-      if (role.value === 'senior' && sec.value) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: upd.name || existing.name || '' } });
+      if (leadsSection(role.value, sec.value)) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: upd.name || existing.name || '' } });
       await db.batch(ops);
       if (existing.id === S.user.uid) Object.assign(S.me, upd);
       await loadCore();
@@ -145,12 +165,19 @@ export function inviteForm(pre) {
     const data = { email: e, name: name.value.trim(), role: role.value, staffTitle, sectionId: sec.value, instructorId: ins.value, phone: phone.value.trim(), createdBy: S.user.uid, createdAt: db.now() };
     const ops = [{ op: 'set', path: `invites/${e}`, data }];
     if (ins.value && phone.value.trim()) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
-    if (role.value === 'senior' && isAdmin()) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: data.name } });
+    if (isAdmin() && leadsSection(role.value, sec.value)) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: data.name } });
     await db.batch(ops);
     await loadCore();
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     setTimeout(() => shareInvite({ ...data, id: e }), 50);
   } }]);
+}
+
+// A senior leads their section; an admin with a section leads it too, unless it already has a senior.
+function leadsSection(role, sec) {
+  if (!sec) return false;
+  if (role === 'senior') return true;
+  return role === 'admin' && !S.sections.find((x) => x.id === sec)?.seniorEmail;
 }
 
 const ROLE_WORD = { admin: 'administrator', senior: 'senior instructor', instructor: 'instructor', staff: 'staff member' };
@@ -225,12 +252,12 @@ function editUser(u) {
   const self = u.id === S.user.uid;
   const role = roleSelect(u.role);
   if (self) role.disabled = true;
-  const title = titleField(role, u.staffTitle || STAFF_TITLES[0]);
+  const title = titleField(role, u.staffTitle || '');
   const sec = sectionSelect(u.sectionId || '');
   const ins = instructorSelect(u.instructorId || '');
   const name = h('input', { value: u.name || '' });
   modal(`Account: ${u.email}`, h('div', { class: 'stack' },
-    h('label', null, 'Name', name), h('label', null, 'Role', role), title.label, h('label', null, 'Section', sec),
+    h('label', null, 'Name', name), h('label', null, 'Role', role), title.label, sectionLabel(role, sec),
     h('label', null, 'Teaches as (name in the timetable)', ins)),
   [
     self ? null : { label: 'Remove access', class: 'danger', onClick: async () => {
@@ -239,9 +266,15 @@ function editUser(u) {
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } },
     { label: 'Save', class: 'primary', onClick: async () => {
-      const upd = { name: name.value.trim(), sectionId: sec.value, instructorId: await ins.resolve(sec.value), staffTitle: role.value === 'staff' ? title.sel.value : '' };
+      if (role.value === 'admin' && u.role !== 'admin' && !(await adminRoom(u.email))) { toast(`There can be at most ${MAX_ADMINS} administrators.`, 'err'); return false; }
+      const upd = { name: name.value.trim(), sectionId: sec.value, instructorId: await ins.resolve(sec.value), staffTitle: title.value() };
       if (!self) upd.role = role.value;
-      await db.update(`users/${u.id}`, upd);
+      const ops = [{ op: 'update', path: `users/${u.id}`, data: upd }];
+      if (leadsSection(role.value, sec.value) && S.sections.find((x) => x.id === sec.value)?.seniorEmail !== u.email) {
+        ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: u.email, seniorName: upd.name || u.name || '' } });
+      }
+      await db.batch(ops);
+      await loadCore();
       if (self) { Object.assign(S.me, upd); await loadCore(); }
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     } },

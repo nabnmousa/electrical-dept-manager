@@ -1,12 +1,14 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, modal, beirut, waLink, isGroupLink, DAY_NAMES, byName } from '../util.js';
-import { S, course, manages, canSee, isAdmin, isSenior, sectionName, instructor, instructorName, instructorIdsOf, loadCore } from '../state.js';
+import { S, course, manages, canSee, teaches, isAdmin, isSenior, sectionName, instructor, instructorName, instructorIdsOf, loadCore, mySectionOnly, forgetTrainees } from '../state.js';
 import { weekGrid } from './today.js';
 import { exportSchedules } from './schedules.js';
 import { readWorkbook, sheetRows } from '../xl.js';
 
 export async function renderCourses(main) {
+  const only = mySectionOnly(); // a senior sees and manages only their own section
   const groups = [...S.sections, { id: '', name: 'Unassigned' }]
+    .filter((s) => !only || s.id === only)
     .map((s) => ({ s, list: S.courses.filter((c) => (c.sectionId || '') === s.id) }))
     .filter((g) => g.list.length);
   const canCreate = isAdmin() || (isSenior() && S.me.sectionId);
@@ -26,6 +28,10 @@ export async function renderCourses(main) {
 export async function renderCourse(main, code) {
   const c = course(code);
   if (!c) { mount(main, h('div', { class: 'card err' }, `Unknown course ${code}.`)); return; }
+  if (mySectionOnly() && c.sectionId !== mySectionOnly() && !teaches(code)) {
+    mount(main, h('div', { class: 'card' }, `${c.code} belongs to ${sectionName(c.sectionId)}. You can see its timetable on the Schedules page.`));
+    return;
+  }
   const mgr = manages(code);
   const see = canSee(code);
   const today = beirut().date;
@@ -105,14 +111,15 @@ function editableGrid(c) {
   return grid;
 }
 
-function editSlot(c, day, per) {
+// Edit one cell of a course's weekly timetable. `preset` pre-selects an instructor (from Schedules).
+export function editSlot(c, day, per, preset = '') {
   const slots = [...(c.slots || [])];
   const idx = slots.findIndex((s) => s.day === day && s.period === per);
   const s = idx >= 0 ? slots[idx] : null;
   const subject = h('input', { value: s?.subject || '', dir: 'auto', list: 'subjects' });
   const subjects = h('datalist', { id: 'subjects' }, [...new Set(slots.map((x) => x.subject))].map((x) => h('option', { value: x })));
   const ins = h('select', null, h('option', { value: '' }, '— none —'),
-    S.instructors.map((i) => h('option', { value: i.id, selected: s?.instructorId === i.id }, i.name)));
+    S.instructors.map((i) => h('option', { value: i.id, selected: (s?.instructorId || preset) === i.id }, i.name)));
   const room = h('input', { value: s?.room || '' });
   const save = async (remove) => {
     if (remove) slots.splice(idx, 1);
@@ -134,6 +141,7 @@ function editSlot(c, day, per) {
 
 // ---------- trainees ----------
 async function drawTrainees(wrap, c, mgr) {
+  forgetTrainees(c.code); // the daily report's cached list is refreshed after any change here
   const rows = (await db.list('trainees', [['courseCode', '==', c.code]])).sort(byName);
   const active = rows.filter((t) => t.status !== 'inactive');
   mount(wrap,
