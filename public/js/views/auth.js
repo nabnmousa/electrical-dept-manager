@@ -73,23 +73,42 @@ export async function renderOnboarding(root, user, done) {
     return;
   }
 
-  if (!user.emailVerified) {
-    const cont = h('button', { class: 'primary' }, 'I opened the link – continue');
-    cont.addEventListener('click', () => busy(cont, async () => {
+  // Verification emails often never arrive (spam filters, school mail policies), so an invited
+  // person can also be admitted by an administrator (or their senior) from People.
+  const admitted = invite.admittedUid === user.uid;
+  if (!user.emailVerified && !admitted) {
+    if (invite.pendingUid !== user.uid || !invite.waitAdmit) {
+      await db.update(`invites/${user.email}`, { pendingUid: user.uid, pendingName: user.name || '', pendingAt: db.now(), waitAdmit: true }).catch((e) => console.warn(e));
+    }
+    const check = async () => {
       const u = await db.reloadUser();
-      if (!u?.emailVerified) { toast('Email not verified yet. Check your inbox (and spam folder).', 'err'); return; }
-      user.emailVerified = true;
+      if (u?.emailVerified) { user.emailVerified = true; return true; }
+      const inv = await db.get(`invites/${user.email}`);
+      return inv?.admittedUid === user.uid;
+    };
+    const cont = h('button', { class: 'primary' }, 'Continue');
+    cont.addEventListener('click', () => busy(cont, async () => {
+      if (!(await check())) { toast('Not yet. Open the verification link, or wait until you are admitted.', 'err'); return; }
       await renderOnboarding(root, user, done);
     }));
     card(h('p', null, 'You are invited as ', h('b', null, invite.role === 'senior' ? 'senior instructor' : invite.role === 'staff' ? (invite.staffTitle || 'staff').toLowerCase() : invite.role), '.'),
-      h('p', null, 'We sent a verification link to ', h('b', null, user.email), '. Open it, then come back here.'),
+      h('p', null, 'To finish, do ', h('b', null, 'one'), ' of these:'),
+      h('ol', null,
+        h('li', null, 'Open the verification link we sent to ', h('b', null, user.email), ' (check Spam too).'),
+        h('li', null, 'Or ask the person who invited you to ', h('b', null, 'admit'), ' you. Your request is already on their People page.')),
+      h('p', { class: 'small muted' }, 'Then press Continue. This page also checks by itself every 20 seconds.'),
       h('div', { class: 'stack' }, cont,
         h('button', { onclick: async () => { try { await db.resendVerification(); toast('Sent again.'); } catch (e) { toast(errMsg(e), 'err'); } } }, 'Send the link again'),
         out()));
+    // Check now and then, so an admitted person gets in without pressing anything.
+    const timer = setInterval(async () => {
+      if (!root.contains(cont)) { clearInterval(timer); return; }
+      try { if (await check()) { clearInterval(timer); await renderOnboarding(root, user, done); } } catch {}
+    }, 20000);
     return;
   }
 
-  await db.set(`users/${user.uid}`, {
+  const ops = [{ op: 'set', path: `users/${user.uid}`, data: {
     email: user.email,
     name: invite.name || user.name || user.email,
     role: invite.role,
@@ -98,6 +117,9 @@ export async function renderOnboarding(root, user, done) {
     staffTitle: invite.staffTitle || '',
     phone: invite.phone || '',
     createdAt: db.now(),
-  });
+  } }];
+  // Clear the request to be admitted, so it no longer shows on People.
+  if (invite.waitAdmit) ops.push({ op: 'update', path: `invites/${user.email}`, data: { pendingUid: user.uid, waitAdmit: false } });
+  await db.batch(ops);
   done();
 }

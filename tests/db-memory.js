@@ -40,12 +40,15 @@ function changed() { setTimeout(() => watchers.forEach((w) => w()), 0); }
 const NOW = { __now: true };
 
 export function onAuth(cb) { authCbs.add(cb); setTimeout(() => cb(user), 0); return () => authCbs.delete(cb); }
-export async function signIn(email) { window.__setUser({ uid: 'u_' + email.replace(/\W/g, '_'), email: email.toLowerCase(), emailVerified: true, name: '' }); }
-export async function signUp(email, pw, name) { window.__setUser({ uid: 'u_' + email.replace(/\W/g, '_'), email: email.toLowerCase(), emailVerified: false, name }); }
+// Emails stay unverified after sign-up until reloadUser() (the "Continue" button), unless
+// window.__noVerify is set: then the verification email "never arrives".
+const unverified = new Set();
+export async function signIn(email) { window.__setUser({ uid: 'u_' + email.replace(/\W/g, '_'), email: email.toLowerCase(), emailVerified: !unverified.has(email.toLowerCase()), name: '' }); }
+export async function signUp(email, pw, name) { unverified.add(email.toLowerCase()); window.__setUser({ uid: 'u_' + email.replace(/\W/g, '_'), email: email.toLowerCase(), emailVerified: false, name }); }
 export async function signOut() { window.__setUser(null); }
 export async function resetPassword() {}
 export async function resendVerification() {}
-export async function reloadUser() { user = { ...user, emailVerified: true }; return user; }
+export async function reloadUser() { if (!window.__noVerify) { unverified.delete(user.email); user = { ...user, emailVerified: true }; } return { ...user }; }
 
 export async function get(path) { const d = store.get(path); return d ? { id: path.split('/').pop(), ...clone(d) } : null; }
 export async function list(coll, filters) { return rows(coll, filters); }

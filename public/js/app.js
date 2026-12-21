@@ -39,7 +39,8 @@ export function go(hash) { location.hash = hash; }
 function shell(active) {
   const nav = h('nav', { class: 'nav' },
     ROUTES.filter((r) => r.show()).map((r) =>
-      h('a', { href: `#/${r.path}`, class: r.path === active ? 'active' : '' }, h('span', { class: 'ni' }, r.icon), h('span', null, r.label))));
+      h('a', { href: `#/${r.path}`, class: r.path === active ? 'active' : '' }, h('span', { class: 'ni' }, r.icon), h('span', null, r.label),
+        r.path === 'people' && S.waitAdmit ? h('span', { class: 'badge warn', title: 'Waiting to be admitted' }, String(S.waitAdmit)) : null)));
   const main = h('main', { class: 'main' });
   mount(root,
     h('header', { class: 'top' },
@@ -72,6 +73,18 @@ async function route() {
 
 export async function refreshCore() { await loadCore(); }
 
+// Invited people whose verification email never came ask to be admitted (People page).
+async function checkWaitingAdmits() {
+  S.waitAdmit = 0;
+  if (!isManager()) return;
+  try {
+    const list = await db.list('invites', isAdmin() ? [['waitAdmit', '==', true]] : [['role', '==', 'instructor'], ['waitAdmit', '==', true]]);
+    const mine = list.filter((v) => v.pendingUid && v.admittedUid !== v.pendingUid && (isAdmin() || v.sectionId === S.me.sectionId || v.createdBy === S.user.uid));
+    S.waitAdmit = mine.length;
+    if (mine.length) toast(`${mine.length} invited ${mine.length === 1 ? 'person is' : 'people are'} waiting for you to admit them (People page).`);
+  } catch (e) { console.warn(e); }
+}
+
 async function start(user) {
   S.user = user;
   if (!user) { S.me = null; if (cleanup) { cleanup(); cleanup = null; } renderAuth(root); return; }
@@ -82,6 +95,7 @@ async function start(user) {
     S.me = me;
     if (location.hash.startsWith('#/join')) history.replaceState(null, '', location.pathname + '#/board');
     await loadCore();
+    await checkWaitingAdmits();
     await route();
   } catch (e) {
     console.error(e);

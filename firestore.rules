@@ -69,8 +69,11 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/meta/bootstrap)
             && existsAfter(/databases/$(database)/documents/meta/bootstrap))
           ||
-          // invited person, with a verified email, gets exactly the invited role
-          (request.auth.token.email_verified == true
+          // invited person gets exactly the invited role, once their email is verified
+          // or an administrator (or the senior, for an instructor) has admitted this very account
+          ((request.auth.token.email_verified == true
+              || (exists(/databases/$(database)/documents/invites/$(emailKey()))
+                  && get(/databases/$(database)/documents/invites/$(emailKey())).data.get('admittedUid', '') == uid()))
             && exists(/databases/$(database)/documents/invites/$(emailKey()))
             && request.resource.data.role == get(/databases/$(database)/documents/invites/$(emailKey())).data.role
             && request.resource.data.sectionId == get(/databases/$(database)/documents/invites/$(emailKey())).data.sectionId
@@ -88,7 +91,12 @@ service cloud.firestore {
       allow create: if isAdmin()
         || (isSenior() && request.resource.data.role == 'instructor');
       allow update: if isAdmin()
-        || (isSenior() && request.resource.data.role == 'instructor' && resource.data.role == 'instructor');
+        || (isSenior() && request.resource.data.role == 'instructor' && resource.data.role == 'instructor')
+        // The invited person whose verification email never came asks to be admitted:
+        // they may only put their own account id on their own invite (and clear the request as they join).
+        || (signedIn() && email == emailKey() && !exists(userPath(uid()))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingUid', 'pendingName', 'pendingAt', 'waitAdmit'])
+            && request.resource.data.pendingUid == uid() && request.resource.data.waitAdmit is bool);
       allow delete: if isAdmin() || (isSenior() && resource.data.role == 'instructor');
     }
 

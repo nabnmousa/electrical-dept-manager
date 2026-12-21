@@ -288,7 +288,7 @@ with sync_playwright() as p:
     step('senior joins, imports trainees, sets WhatsApp group')
     signup('Nabil', 'senior@stc.test')
     pg.wait_for_selector('text=verification link')
-    pg.click('text=I opened the link')
+    pg.click('button:has-text("Continue")')
     pg.wait_for_selector('text=Live board')
     assert 'Senior instructor' in pg.inner_text('header')
     assert pg.locator('nav >> text=My sessions').count() == 1, 'senior who teaches sees My sessions'
@@ -319,7 +319,7 @@ with sync_playwright() as p:
     pg.fill('input[placeholder="Full name"]', 'Issa')
     pg.fill('input[type=password]', 'secret123')
     pg.click('button:has-text("Create account")')
-    pg.click('text=I opened the link')
+    pg.click('button:has-text("Continue")')
     pg.wait_for_selector('nav >> text=My sessions')
     pg.click('nav >> text=My sessions')
     pg.wait_for_selector('text=Start session')
@@ -567,9 +567,37 @@ with sync_playwright() as p:
     pg.evaluate("window.__aiError = null")
     signout()
 
-    step('principal (staff) joins: read-only daily report and reports')
+    step('principal (staff): verification email never arrives, admin admits')
+    pg.evaluate("window.__noVerify = true")
     signup('Head Principal', 'principal@stc.test')
-    pg.click('text=I opened the link')
+    pg.wait_for_selector('text=admit')
+    inv = pg.evaluate("window.__store.get('invites/principal@stc.test')")
+    assert inv['waitAdmit'] is True and inv['pendingUid'] == 'u_principal_stc_test', inv
+    shot('16-waiting-to-be-admitted')
+    pg.click('button:has-text("Continue")')
+    pg.wait_for_selector('text=Not yet')
+    assert pg.evaluate("window.__store.has('users/u_principal_stc_test')") is False
+    pg.click('button:has-text("Sign out")')
+    pg.wait_for_selector('text=Sign in to continue')
+    def signin(email):
+        pg.fill('input[type=email]', email)
+        pg.fill('input[type=password]', 'secret123')
+        pg.click('button:has-text("Sign in")')
+    signin('admin@stc.test')
+    pg.wait_for_selector('text=waiting for you to admit')
+    assert pg.inner_text('nav a:has-text("People") .badge') == '1'
+    pg.click('nav >> text=People')
+    pg.wait_for_selector('.card.warn >> text=principal@stc.test')
+    shot('17-people-admit')
+    pg.click('.card.warn button:has-text("Admit")')
+    pg.wait_for_selector('text=is admitted')
+    inv = pg.evaluate("window.__store.get('invites/principal@stc.test')")
+    assert inv['admittedUid'] == 'u_principal_stc_test' and inv['waitAdmit'] is False, inv
+    assert pg.locator('.card.warn:has-text("waiting for you")').count() == 0
+    signout()
+
+    step('principal (staff) joins: read-only daily report and reports')
+    signin('principal@stc.test')
     pg.wait_for_selector('nav >> text=Daily report')
     assert 'Principal' in pg.inner_text('header')
     nav = pg.inner_text('nav')
