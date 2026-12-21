@@ -153,7 +153,7 @@ const PAGES = {
     ['Reports: monthly', '#/reports', show('Monthly attendance')], ['Reports: instructors', '#/reports', show('Instructor attendance')],
     ['Reports: section summary', '#/reports', show('Section summary')], ['People', '#/people'],
   ],
-  instructor: [['Live board', '#/board'], ['My sessions', '#/today'], ['Courses', '#/courses'], ['Profile', '#/profile']],
+  instructor: [['My sessions', '#/today'], ['Courses', '#/courses'], ['Course page', '#/course/C01'], ['Profile', '#/profile']],
   principal: [['Live board', '#/board'], ['Daily report', '#/daily'], ['Reports: section summary', '#/reports', show('Section summary')]],
 };
 

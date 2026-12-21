@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import { h, mount, toast, errMsg } from './util.js';
 import { APP_NAME } from './config.js';
-import { S, loadCore, isAdmin, isManager, myInstructorId, canReport, roleLabel } from './state.js';
+import { S, loadCore, isAdmin, isManager, myInstructorId, canReport, roleLabel, isInstructorOnly } from './state.js';
 import { renderAuth, renderOnboarding } from './views/auth.js';
 import { renderBoard } from './views/board.js';
 import { renderToday } from './views/today.js';
@@ -18,14 +18,15 @@ import { renderAssistant } from './views/assistant.js';
 const root = document.getElementById('app');
 let cleanup = null; // unsubscribe function from the current screen
 
-// Menu order: Live board, Daily report, Courses, Schedules, then the rest. Instructors (no Daily report)
-// get My sessions right after the live board; anyone else who teaches gets it after Schedules.
+// Menu order: Live board, Daily report, Courses, Schedules, then the rest; anyone who teaches gets
+// My sessions after Schedules. Plain instructors see only My sessions (their home page), Courses
+// (the courses they teach) and Profile.
 const ROUTES = [
-  { path: 'board', label: 'Live board', icon: '◉', show: () => true, render: renderBoard },
-  { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId() && !canReport(), render: renderToday },
+  { path: 'today', label: 'My sessions', icon: '✓', show: () => isInstructorOnly(), render: renderToday },
+  { path: 'board', label: 'Live board', icon: '◉', show: () => !isInstructorOnly(), render: renderBoard },
   { path: 'daily', label: 'Daily report', icon: '☰', show: () => canReport(), render: renderDaily },
   { path: 'courses', label: 'Courses', icon: '▦', show: () => true, render: renderCourses },
-  { path: 'schedules', label: 'Schedules', icon: '▥', show: () => true, render: renderSchedules },
+  { path: 'schedules', label: 'Schedules', icon: '▥', show: () => !isInstructorOnly(), render: renderSchedules },
   { path: 'today', label: 'My sessions', icon: '✓', show: () => !!myInstructorId() && canReport(), render: renderToday },
   { path: 'reports', label: 'Reports', icon: '▤', show: () => canReport(), render: renderReports },
   { path: 'assistant', label: 'Assistant', icon: '✦', show: () => canReport(), render: renderAssistant },
@@ -60,7 +61,7 @@ async function route() {
     if (name === 'course') { main = shell('courses'); cleanup = await renderCourse(main, args[0]); }
     else if (name === 'attendance') { main = shell(myInstructorId() ? 'today' : 'courses'); cleanup = await renderAttendance(main, args[0], args[1], args[2]); }
     else {
-      const r = ROUTES.find((x) => x.path === name && x.show()) || ROUTES[0];
+      const r = ROUTES.find((x) => x.path === name && x.show()) || ROUTES.find((x) => x.show());
       main = shell(r.path);
       cleanup = await r.render(main, ...args);
     }
@@ -93,7 +94,7 @@ async function start(user) {
     const me = await db.get(`users/${user.uid}`);
     if (!me) { await renderOnboarding(root, user, () => start(user)); return; }
     S.me = me;
-    if (location.hash.startsWith('#/join')) history.replaceState(null, '', location.pathname + '#/board');
+    if (location.hash.startsWith('#/join')) history.replaceState(null, '', location.pathname + '#/');
     await loadCore();
     await checkWaitingAdmits();
     await route();

@@ -88,16 +88,23 @@ service cloud.firestore {
     match /invites/{email} {
       // Seniors see instructor invitations only (their list query must filter role == 'instructor').
       allow read: if isAdmin() || (isSenior() && resource.data.role == 'instructor') || (signedIn() && email == emailKey());
-      allow create: if isAdmin()
-        || (isSenior() && request.resource.data.role == 'instructor');
+      // A senior invites instructors of their own section only (the timetable name, if any, must be one of
+      // their section's names; getAfter sees a name added in the same batch).
+      function seniorInvite(d) {
+        return isSenior() && d.role == 'instructor' && d.get('sectionId', '') == me().sectionId
+          && (d.get('instructorId', '') == ''
+              || getAfter(/databases/$(database)/documents/instructors/$(d.instructorId)).data.get('sectionId', '') == me().sectionId);
+      }
+      allow create: if isAdmin() || seniorInvite(request.resource.data);
       allow update: if isAdmin()
-        || (isSenior() && request.resource.data.role == 'instructor' && resource.data.role == 'instructor')
+        || (seniorInvite(request.resource.data) && resource.data.role == 'instructor'
+            && resource.data.get('sectionId', '') == me().sectionId)
         // The invited person whose verification email never came asks to be admitted:
         // they may only put their own account id on their own invite (and clear the request as they join).
         || (signedIn() && email == emailKey() && !exists(userPath(uid()))
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendingUid', 'pendingName', 'pendingAt', 'waitAdmit'])
             && request.resource.data.pendingUid == uid() && request.resource.data.waitAdmit is bool);
-      allow delete: if isAdmin() || (isSenior() && resource.data.role == 'instructor');
+      allow delete: if isAdmin() || (isSenior() && resource.data.role == 'instructor' && resource.data.get('sectionId', '') == me().sectionId);
     }
 
     // ---------- structure: sections, courses (each holds its weekly timetable), instructors ----------
@@ -120,9 +127,10 @@ service cloud.firestore {
       // Admin adds anyone; a senior adds instructors to their own section.
       allow create: if isAdmin() || seniorOf(request.resource.data.sectionId);
       allow delete: if isAdmin();
-      // Seniors and the instructor themself may change the phone number only.
+      // The senior of the instructor's own section, and the instructor themself, may change the phone number
+      // only. Common instructors (of another section) are view only for a senior.
       allow update: if isAdmin()
-        || ((isSenior() || (isActive() && myInstructorId() == instructorId))
+        || ((seniorOf(resource.data.get('sectionId', '')) || (isActive() && myInstructorId() == instructorId))
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['phone']));
     }
 

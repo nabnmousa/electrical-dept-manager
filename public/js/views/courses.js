@@ -1,35 +1,52 @@
 import * as db from '../db.js';
 import { h, mount, busy, toast, modal, beirut, waLink, isGroupLink, DAY_NAMES, byName } from '../util.js';
-import { S, course, manages, canSee, teaches, isAdmin, isSenior, sectionName, instructor, instructorName, instructorIdsOf, loadCore, mySectionOnly, forgetTrainees } from '../state.js';
+import { S, course, manages, canSee, isAdmin, isSenior, seesAll, sectionName, instructor, instructorName, instructorIdsOf, loadCore, forgetTrainees, mySection, visibleCourses, mayOpen, isInstructorOnly, myInstructorId } from '../state.js';
 import { weekGrid } from './today.js';
 import { exportSchedules } from './schedules.js';
 import { readWorkbook, sheetRows } from '../xl.js';
 
 export async function renderCourses(main) {
-  const only = mySectionOnly(); // a senior sees and manages only their own section
-  const groups = [...S.sections, { id: '', name: 'Unassigned' }]
-    .filter((s) => !only || s.id === only)
-    .map((s) => ({ s, list: S.courses.filter((c) => (c.sectionId || '') === s.id) }))
-    .filter((g) => g.list.length);
+  // Admin and staff see every section. A senior sees their section's courses, then the common courses
+  // (other sections' courses where their own instructors teach) read only. An instructor sees only the
+  // courses they teach: those of their own section, then the common ones.
+  const limited = !seesAll();
+  const mySec = mySection();
+  const mine = visibleCourses();
+  const groups = limited
+    ? [
+      { title: mySec ? sectionName(mySec) : 'My courses', list: mySec ? mine.filter((c) => (c.sectionId || '') === mySec) : mine },
+      { title: 'Common courses', note: isSenior() ? 'Courses of other sections where your instructors teach. View only.' : 'Courses of other sections that you teach.',
+        list: mySec ? mine.filter((c) => (c.sectionId || '') !== mySec) : [] },
+    ].filter((g) => g.list.length)
+    : [...S.sections, { id: '', name: 'Unassigned' }]
+      .map((s) => ({ title: s.name, list: S.courses.filter((c) => (c.sectionId || '') === s.id) }))
+      .filter((g) => g.list.length);
   const canCreate = isAdmin() || (isSenior() && S.me.sectionId);
+  const empty = !S.courses.length ? ['No courses yet.', isAdmin() ? ' Import the timetable from the Admin page.' : '']
+    : !mine.length ? [isInstructorOnly() ? 'You have no courses yet. Your senior instructor gives you periods in the timetable.' : 'No courses in your section yet.'] : null;
   mount(main,
-    h('div', { class: 'page-head' }, h('h2', null, 'Courses'),
+    h('div', { class: 'page-head' }, h('h2', null, isInstructorOnly() ? 'My courses' : 'Courses'),
       canCreate ? h('button', { class: 'primary', onclick: () => editCourse(null) }, '+ New course') : null),
-    !S.courses.length ? h('div', { class: 'card' }, 'No courses yet.', isAdmin() ? ' Import the timetable from the Admin page.' : '') : null,
+    empty ? h('div', { class: 'card' }, ...empty) : null,
     groups.map((g) => h('section', null,
-      h('h3', null, g.s.name),
+      h('h3', null, g.title),
+      g.note ? h('p', { class: 'small muted' }, g.note) : null,
       h('div', { class: 'grid' }, g.list.map((c) => h('a', { class: `card course link ${canSee(c.code) ? 'mine' : ''}`, href: `#/course/${c.code}` },
         h('div', { class: 'row between' }, h('b', { class: 'code' }, c.code), h('span', { class: 'muted small' }, c.level)),
         h('div', { class: 'cname' }, c.name),
-        h('div', { class: 'small muted' }, `${(c.slots || []).length} sessions / week · ${(c.instructorIds || []).length} instructors`),
-        canSee(c.code) ? h('span', { class: 'badge ok' }, manages(c.code) ? 'You manage' : 'You teach') : null))))));
+        h('div', { class: 'small muted' }, limited && (c.sectionId || '') !== mySec ? `${sectionName(c.sectionId)} · ` : '',
+          isInstructorOnly() ? `${myPeriods(c)} of your periods / week` : `${(c.slots || []).length} sessions / week · ${(c.instructorIds || []).length} instructors`),
+        canSee(c.code) ? h('span', { class: 'badge ok' }, manages(c.code) ? 'You manage' : 'You teach')
+          : limited ? h('span', { class: 'badge idle' }, 'View only') : null))))));
 }
+
+const myPeriods = (c) => (c.slots || []).filter((s) => s.instructorId === myInstructorId()).length;
 
 export async function renderCourse(main, code) {
   const c = course(code);
   if (!c) { mount(main, h('div', { class: 'card err' }, `Unknown course ${code}.`)); return; }
-  if (mySectionOnly() && c.sectionId !== mySectionOnly() && !teaches(code)) {
-    mount(main, h('div', { class: 'card' }, `${c.code} belongs to ${sectionName(c.sectionId)}. You can see its timetable on the Schedules page.`));
+  if (!mayOpen(code)) {
+    mount(main, h('div', { class: 'card' }, isInstructorOnly() ? `You do not teach ${c.code}.` : `${c.code} belongs to ${sectionName(c.sectionId)}, which is not your section.`));
     return;
   }
   const mgr = manages(code);
@@ -47,7 +64,8 @@ export async function renderCourse(main, code) {
         see ? h('a', { class: 'btn primary', href: `#/attendance/${c.code}/${today}` }, 'Attendance today') : null,
         isGroupLink(c.whatsappGroup) ? h('a', { class: 'btn wa', href: c.whatsappGroup, target: '_blank', rel: 'noopener' }, 'WhatsApp group') : null,
         mgr ? h('button', { onclick: () => editCourse(c) }, 'Edit course') : null)),
-    h('div', { class: 'muted' }, `${c.level || ''} · ${sectionName(c.sectionId)}`),
+    h('div', { class: 'muted' }, `${c.level || ''} · ${sectionName(c.sectionId)}`,
+      !mgr && !seesAll() && (c.sectionId || '') !== mySection() ? h('span', { class: 'badge idle small' }, see ? 'common course' : 'common course · view only') : null),
     h('div', { class: 'row between' }, h('h3', null, 'Weekly timetable'),
       h('div', { class: 'row' },
         mgr ? h('a', { class: 'btn small', href: `#/schedules/courses/${encodeURIComponent(c.code)}` }, 'Edit in Schedules') : null,

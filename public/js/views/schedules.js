@@ -1,6 +1,6 @@
 // Weekly schedules by instructor, course and room, on screen and as Excel (one file or all at once).
 import { h, mount, busy, toast, modal, DAY_NAMES, byName } from '../util.js';
-import { S, myInstructorId, instructorName, sectionName, instructor, course, manages, isAdmin, instructorSection, mySectionOnly } from '../state.js';
+import { S, myInstructorId, instructorName, sectionName, instructor, course, manages, isAdmin, instructorSection, mySectionOnly, commonCourses } from '../state.js';
 import { editSlot } from './courses.js';
 import { CENTRE_NAME } from '../config.js';
 import { excel, toBlob, saveBlob, put, border, sheetName, FILL } from '../xls.js';
@@ -39,7 +39,12 @@ const KINDS = {
 // Entities of a kind, limited to the section filter.
 function entities(kind, sec = filter) {
   const inSec = (c) => sec === 'all' || (c.sectionId || '') === sec;
-  if (kind === 'courses') return S.courses.filter(inSec).map((c) => ({ id: c.code, name: `${c.code} – ${c.name}` }));
+  if (kind === 'courses') {
+    // A senior also sees the common courses (other sections' courses where their instructors teach), view only.
+    const common = sec !== 'all' && sec === mySectionOnly() ? commonCourses(sec) : [];
+    return [...S.courses.filter(inSec).map((c) => ({ id: c.code, name: `${c.code} – ${c.name}` })),
+      ...common.map((c) => ({ id: c.code, name: `${c.code} – ${c.name} (common · view only)` }))];
+  }
   const sess = allSessions().filter((s) => inSec(s.c));
   if (kind === 'rooms') return [...new Set(sess.map((s) => s.room).filter(Boolean))].sort().map((r) => ({ id: r, name: r }));
   const ids = new Set(sess.map((s) => s.instructorId).filter(Boolean));
@@ -74,7 +79,7 @@ export async function renderSchedules(main, kind, id) {
     h('div', { class: 'page-head' }, h('h2', null, 'Schedules')),
     h('div', { class: 'tabs' }, [['instructors', 'Instructors'], ['courses', 'Courses'], ['rooms', 'Rooms']].map(([id, label]) =>
       h('button', { class: tab === id ? 'on' : '', onclick: () => { tab = id; renderSchedules(main); } }, label))),
-    only ? h('div', { class: 'muted' }, sectionName(only)) : h('div', { class: 'chips noprint' }, [{ id: 'all', name: 'All sections' }, ...S.sections].map((s) =>
+    only ? h('div', { class: 'muted small' }, `${sectionName(only)}. You edit your section's courses; common courses and other sections' periods are view only.`) : h('div', { class: 'chips noprint' }, [{ id: 'all', name: 'All sections' }, ...S.sections].map((s) =>
       h('button', { class: `chip ${filter === s.id ? 'on' : ''}`, onclick: () => { filter = s.id; renderSchedules(main); } }, s.name))),
     body);
 
