@@ -34,7 +34,7 @@ export async function renderProfile(main) {
 
 // Administrators (up to MAX_ADMINS). Each can also lead a section (senior) and/or hold a job title (e.g. Registrar).
 async function adminsCard() {
-  const [users, invites] = await Promise.all([db.list('users'), db.list('invites')]);
+  const [users, invites] = await Promise.all([db.list('users', [['role', '==', 'admin']]), db.list('invites', [['role', '==', 'admin']])]);
   const admins = users.filter((u) => u.role === 'admin').sort((a, b) => (a.id === S.user.uid ? -1 : b.id === S.user.uid ? 1 : String(a.name).localeCompare(String(b.name))));
   const waiting = invites.filter((i) => i.role === 'admin' && !users.some((u) => u.email === i.id));
   const n = admins.length + waiting.length;

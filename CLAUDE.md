@@ -70,7 +70,7 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 - `checkins/{YYYY-MM-DD}_{CODE}_{period} {date, dayStart, courseCode, period, instructorId, uid, status:P|S|U, at, markedBy?}`. P comes from the instructor's "Start session". Seniors and admins mark S or U from Reports or the Daily report, which also sets `replacementId`, `remark`, `markedBy`, `markedAt`. P = period completed; S/U = not completed (authorized/unauthorized).
 - `dsr/{YYYY-MM-DD}_{sectionId} {date, sectionId, situation: Normal|Riot|OFF, updatedBy…, downloadedAt, sentAt, sentBy, sentByName, sentTo}`: one per section per day. Written by the admin or that section's senior.
 
-**Rule gotchas.** List queries on `trainees`, `attendance` and `attendance/*/log` **must filter `courseCode ==`**, or the rules reject them. Attendance and check-in docs must have ids matching their fields, and `date` must equal `dateOf(dayStart)` (Beirut midnight plus 3 hours, read in UTC).
+**Rule gotchas.** List queries on `trainees`, `attendance` and `attendance/*/log` **must filter `courseCode ==`** (except for admins), or the rules reject them. Only admins and seniors can list `users`; seniors can list `invites` only with `role == 'instructor'`. Seniors may change only `phone` on `instructors`. `meta/settings` needs a joined account (only `meta/bootstrap` is open to anyone signed in). Attendance and check-in docs must have ids matching their fields, and `date` must equal `dateOf(dayStart)` (Beirut midnight plus 3 hours, read in UTC).
 
 ## Decisions already made with the owner
 - **Attendance is taken once per day** in the **Day** column. It can be changed **per period** for a single period. Everyone defaults to P.
@@ -105,6 +105,11 @@ The interface is **English only**. Time is always **Asia/Beirut**.
 
 ## Testing
 ```bash
+# Firebase emulators (needs Java 25+, which firebase-tools 16 requires). Project id "demo-stc": nothing real is touched.
+npm run test:rules              # firestore.rules tests (tests/rules.test.mjs) on the Firestore emulator
+npm run test:emulator           # the real app + real SDK on the Auth + Firestore emulators: reads per page (tests/emulator.e2e.mjs)
+npm run emulators               # start them by hand; then open /public/index.html?emulator on localhost
+
 npm install                     # installs xlsx (dev only)
 npx playwright install chromium # once, if no Chrome is available
 npm install --save-dev exceljs@4.4.0 # once: the tests serve ExcelJS from node_modules
@@ -112,7 +117,9 @@ pip install playwright openpyxl     # Python side of the e2e test
 node tests/parse.test.mjs /path/to/STC_Timetable_2026-2027.xlsx   # parser check (file not in repo)
 python3 tests/e2e.py [/path/to/STC_Timetable_2026-2027.xlsx]      # full click-through; without a file it builds a fake one (tests/make_timetable.py)
 ```
-`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, adding an instructor, a staff (principal) invite, schedules and their Excel files, the join link, senior trainee import, instructor check-in and attendance, the board's instructor periods, senior edits and history, every report, the Daily report and its Excel file (checked with openpyxl), the AI assistant with a fake Gemini (`askAI` in `db-memory.js`; checks that no name is ever sent and that answers are decoded), the principal's read-only access, and the mobile layout (no wider than 390 px). Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`, so review rule changes by hand.
+`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, adding an instructor, a staff (principal) invite, schedules and their Excel files, the join link, senior trainee import, instructor check-in and attendance, the board's instructor periods, senior edits and history, every report, the Daily report and its Excel file (checked with openpyxl), the AI assistant with a fake Gemini (`askAI` in `db-memory.js`; checks that no name is ever sent and that answers are decoded), the principal's read-only access, and the mobile layout (no wider than 390 px). Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`: after a rule change run `npm run test:rules` and `npm run test:emulator` too.
+
+`?emulator` (localhost only) makes `js/db.js` use the emulators and count document reads in `window.__reads` the way Firestore bills them. `tests/emulator.e2e.mjs` seeds a centre the size of STC (15 courses, 420 weekly periods, 300 trainees, attendance since Sept 2025), signs in as admin, senior, instructor and principal, opens each page and prints its reads; it fails on any page error or denied read. The Firebase SDK is served from `node_modules/firebase` (same version as the CDN).
 
 ## Conventions
 - Plain JS, no framework. Build DOM with `h(tag, attrs, ...children)`. Wrap async button actions in `busy(btn, fn)`. Re-render the current screen with `window.dispatchEvent(new HashChangeEvent('hashchange'))`.
