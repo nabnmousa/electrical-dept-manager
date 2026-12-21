@@ -5,3 +5,7 @@ node_modules/
 *.xls
 *.csv
 __pycache__/
+# Firebase emulator logs
+firestore-debug.log
+firebase-debug.log
+ui-debug.log

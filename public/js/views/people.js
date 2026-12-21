@@ -4,7 +4,8 @@ import { S, isAdmin, isSenior, sectionName, instructor, loadCore, roleLabel } fr
 import { STAFF_TITLES, MAX_ADMINS } from '../config.js';
 
 export async function renderPeople(main) {
-  const [invites, users] = await Promise.all([db.list('invites'), db.list('users')]);
+  // Seniors may read instructor invitations only, so their query must ask for those (the rules check it).
+  const [invites, users] = await Promise.all([db.list('invites', isAdmin() ? [] : [['role', '==', 'instructor']]), db.list('users')]);
   const usersByEmail = Object.fromEntries(users.map((u) => [String(u.email || '').toLowerCase(), u]));
   const admin = isAdmin();
   const mySec = S.me.sectionId;
@@ -88,7 +89,7 @@ function sectionLabel(role, sec) {
 }
 // Room for one more administrator? (accounts + waiting invitations, not counting this email)
 async function adminRoom(email) {
-  const [users, invites] = await Promise.all([db.list('users'), db.list('invites')]);
+  const [users, invites] = await Promise.all([db.list('users', [['role', '==', 'admin']]), db.list('invites', [['role', '==', 'admin']])]);
   const emails = new Set([...users.filter((u) => u.role === 'admin').map((u) => u.email),
     ...invites.filter((i) => i.role === 'admin' && !users.some((u) => u.email === i.id)).map((i) => i.id)]);
   emails.delete(email);
@@ -147,7 +148,7 @@ export function inviteForm(pre) {
     if (role.value === 'admin' && !(await adminRoom(e))) { toast(`There can be at most ${MAX_ADMINS} administrators.`, 'err'); return false; }
     ins.value = await insBox.resolve(sec.value);
     const staffTitle = title.value();
-    const existing = (await db.list('users')).find((u) => String(u.email || '').toLowerCase() === e);
+    const [existing] = await db.list('users', [['email', '==', e]]);
     if (existing) {
       if (!isAdmin()) { toast(`${e} already has an account. Ask the administrator to change it.`, 'err'); return false; }
       const upd = { sectionId: sec.value, instructorId: ins.value, staffTitle };

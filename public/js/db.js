@@ -2,19 +2,27 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  signOut as fbSignOut, sendPasswordResetEmail, sendEmailVerification, updateProfile,
+  signOut as fbSignOut, sendPasswordResetEmail, sendEmailVerification, updateProfile, connectAuthEmulator,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, query, where,
-  onSnapshot, writeBatch, serverTimestamp, Timestamp,
+  onSnapshot, writeBatch, serverTimestamp, Timestamp, connectFirestoreEmulator, memoryLocalCache,
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 import { firebaseConfig } from './config.js';
 
-const app = initializeApp(firebaseConfig);
+// Tests only: on localhost, "?emulator" in the URL (or window.__EMULATOR) points the app at the local
+// Firebase emulators (npm run emulators) under the demo project "demo-stc", so no real data is touched.
+const EMULATOR = ['localhost', '127.0.0.1'].includes(location.hostname)
+  && !!(window.__EMULATOR || new URLSearchParams(location.search).has('emulator'));
+const app = initializeApp(EMULATOR ? { ...firebaseConfig, projectId: 'demo-stc', apiKey: 'demo-key' } : firebaseConfig);
 const auth = getAuth(app);
 let fs;
-try {
+if (EMULATOR) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  fs = initializeFirestore(app, { localCache: memoryLocalCache() }); // no offline cache: every read is counted
+  connectFirestoreEmulator(fs, '127.0.0.1', 8080);
+} else try {
   // Offline cache: marks taken in a workshop with weak signal sync later.
   fs = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 } catch {
@@ -26,6 +34,17 @@ const snapData = (s) => (s.exists() ? { id: s.id, ...s.data() } : null);
 const build = (coll, filters = []) => query(collection(fs, coll), ...filters.map(([f, op, v]) => where(f, op, v)));
 
 export const isMock = false;
+
+// Emulator only: count document reads the way Firestore bills them (a query that returns nothing costs 1,
+// a listener costs its first result and then 1 per changed document), so tests can measure each page.
+const reads = { total: 0, by: {} };
+function count(coll, n) {
+  if (!EMULATOR) return;
+  const top = coll.split('/')[0] + (coll.includes('/') ? '/*/' + coll.split('/').pop() : '');
+  reads.total += n; reads.by[top] = (reads.by[top] || 0) + n;
+}
+if (EMULATOR) window.__reads = reads;
+const collOfPath = (path) => path.split('/').slice(0, -1).join('/');
 
 // ---------- auth ----------
 const mapUser = (u) => u && { uid: u.uid, email: (u.email || '').toLowerCase(), emailVerified: u.emailVerified, name: u.displayName || '' };
@@ -47,15 +66,20 @@ export async function reloadUser() {
 }
 
 // ---------- data ----------
-export async function get(path) { return snapData(await getDoc(ref(path))); }
+export async function get(path) { const s = await getDoc(ref(path)); count(collOfPath(path), 1); return snapData(s); }
 export async function list(coll, filters) {
   const s = await getDocs(build(coll, filters));
+  count(coll, Math.max(1, s.size));
   return s.docs.map((d) => ({ id: d.id, ...d.data() }));
 }
 export function watch(coll, filters, cb, onError) {
-  return onSnapshot(build(coll, filters), (s) => cb(s.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
+  let first = true;
+  return onSnapshot(build(coll, filters), (s) => {
+    count(coll, first ? Math.max(1, s.size) : s.docChanges().length); first = false;
+    cb(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+  }, onError);
 }
-export function watchDoc(path, cb, onError) { return onSnapshot(ref(path), (s) => cb(snapData(s)), onError); }
+export function watchDoc(path, cb, onError) { return onSnapshot(ref(path), (s) => { count(collOfPath(path), 1); cb(snapData(s)); }, onError); }
 export async function set(path, data, merge = false) { await setDoc(ref(path), data, { merge }); }
 export async function update(path, data) { await updateDoc(ref(path), data); }
 export async function remove(path) { await deleteDoc(ref(path)); }
