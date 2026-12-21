@@ -11,12 +11,21 @@ export async function renderPeople(main) {
   const mySec = S.me.sectionId;
   const visibleInvites = invites.filter((i) => admin || i.sectionId === mySec || i.createdBy === S.user.uid).sort((a, b) => a.id.localeCompare(b.id));
   const visibleUsers = users.filter((u) => admin || u.sectionId === mySec).sort(byName);
+  const waiting = visibleInvites.filter((v) => isWaiting(v) && !usersByEmail[v.id]);
+  S.waitAdmit = waiting.length;
   const insts = S.instructors.filter((i) => admin || i.sectionId === mySec || i.timetableSectionId === mySec || teachesInSection(i.id, mySec));
 
   mount(main,
     h('div', { class: 'page-head' }, h('h2', null, 'People'),
       h('button', { class: 'primary', onclick: () => inviteForm(null) }, '+ Invite someone')),
-    h('p', { class: 'small muted' }, 'To give someone access: invite their email here, then send them the invitation message (WhatsApp or email) that opens after you save. It has a join link; they create their account with that email and confirm the verification email.'),
+    h('p', { class: 'small muted' }, 'To give someone access: invite their email here, then send them the invitation message (WhatsApp or email) that opens after you save. It has a join link; they create their account with that email and confirm the verification email. If that email never arrives, they ask you and you tap Admit under Invitations.'),
+    waiting.length ? h('div', { class: 'card warn' },
+      h('b', null, `${waiting.length} ${waiting.length === 1 ? 'person is' : 'people are'} waiting for you to admit them.`),
+      h('div', { class: 'small' }, 'They created their account but could not verify their email. Admit only people you invited and who told you they signed up.'),
+      h('div', { class: 'list' }, waiting.map((v) => h('div', { class: 'item' },
+        h('div', { class: 'grow' }, h('b', null, v.name || v.pendingName || v.id), ' ', h('span', { class: 'small muted' }, v.id),
+          h('div', { class: 'small' }, roleLabel(v), v.pendingAt?.toDate ? ` · asked ${v.pendingAt.toDate().toLocaleString('en-GB', { timeZone: 'Asia/Beirut', dateStyle: 'medium', timeStyle: 'short' })}` : '')),
+        admitButton(v))))) : null,
 
     h('div', { class: 'row between' }, h('h3', null, 'Instructors (timetable names)'),
       h('button', { onclick: () => editInstructor(null) }, '+ Add instructor')),
@@ -42,7 +51,8 @@ export async function renderPeople(main) {
       return h('div', { class: 'item' },
         h('div', { class: 'grow' }, h('b', null, v.name || v.id), ' ', h('span', { class: 'small muted' }, v.id),
           h('div', { class: 'small' }, roleLabel(v), v.sectionId ? ` · ${sectionName(v.sectionId)}` : '', v.instructorId ? ` · timetable: ${instructor(v.instructorId)?.name || v.instructorId}` : '')),
-        h('span', { class: `badge ${joined ? 'ok' : 'warn'}` }, joined ? 'Joined' : 'Waiting'),
+        h('span', { class: `badge ${joined ? 'ok' : 'warn'}` }, joined ? 'Joined' : isWaiting(v) ? 'Asks to join' : v.admittedUid ? 'Admitted' : 'Waiting'),
+        !joined && isWaiting(v) ? admitButton(v) : null,
         !joined ? h('button', { class: 'small', onclick: () => shareInvite(v) }, 'Send invitation message') : null,
         (admin || v.role === 'instructor') ? h('button', { class: 'small ghost', onclick: async () => {
           if (!confirm(`Delete the invitation for ${v.id}?`)) return;
@@ -57,6 +67,23 @@ export async function renderPeople(main) {
         h('div', { class: 'small' }, roleLabel(u), u.sectionId ? ` · ${sectionName(u.sectionId)}` : '', u.instructorId ? ` · teaches as: ${instructor(u.instructorId)?.name || u.instructorId}` : '')),
       admin ? h('button', { class: 'small', onclick: () => editUser(u) }, 'Edit') : null,
       admin && u.id !== S.user.uid ? h('button', { class: 'small danger', onclick: () => deleteAccount(u) }, 'Delete') : null))));
+}
+
+// The invited person signed up but has not verified their email: they wait to be admitted.
+const isWaiting = (v) => !!(v.waitAdmit && v.pendingUid && v.admittedUid !== v.pendingUid);
+
+// Admitting binds the invitation to that one account (its uid), so nobody else can use it.
+function admitButton(v) {
+  const b = h('button', { class: 'small primary' }, 'Admit');
+  b.addEventListener('click', () => {
+    if (!confirm(`Admit ${v.name || v.pendingName || v.id} (${v.id}) without email verification?\n\nDo this only if you invited this person and they told you they created their account.`)) return;
+    busy(b, async () => {
+      await db.update(`invites/${v.id}`, { admittedUid: v.pendingUid, admittedBy: S.user.uid, admittedAt: db.now(), waitAdmit: false });
+      toast(`${v.name || v.id} is admitted. They can now open the app (or press Continue).`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+  });
+  return b;
 }
 
 function teachesInSection(instructorId, sectionId) {
@@ -190,7 +217,8 @@ export function inviteMessage(v) {
   return `Hello ${v.name || ''},\n\nYou are invited to STC Management as ${v.role === 'staff' && v.staffTitle ? v.staffTitle.toLowerCase() : ROLE_WORD[v.role] || v.role}${v.sectionId ? ` (${sectionName(v.sectionId)})` : ''}.\n\n`
     + `1. Open this link: ${link}\n`
     + `2. Create your account with this email: ${v.id || v.email}\n`
-    + `3. Open the verification email we send you (check Spam too), then go back to the app and press Continue.\n\n`
+    + `3. Open the verification email we send you (check Spam too), then go back to the app and press Continue.\n`
+    + `   No email? Just tell me and I will admit you from the app.\n\n`
     + `Tip: on your phone choose "Add to Home screen" to install the app.`;
 }
 

@@ -85,6 +85,33 @@ test('an invited, verified email joins with exactly the invited role', async () 
   await assertFails(setDoc(doc(unverified, 'users/new2'), { email: 'new@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: 'ali' }));
 });
 
+test('an invited person who cannot verify asks to be admitted; only the admitted account joins', async () => {
+  const me = env.authenticatedContext('new', { email: 'new@stc.test', email_verified: false }).firestore();
+  const joinAs = (d, u) => setDoc(doc(d, `users/${u}`), { email: 'new@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: 'ali' });
+  await assertFails(joinAs(me, 'new'));
+  // they may only put their own uid on their own invite
+  await assertFails(updateDoc(doc(me, 'invites/new@stc.test'), { pendingUid: 'someone', waitAdmit: true }));
+  await assertFails(updateDoc(doc(me, 'invites/new@stc.test'), { pendingUid: 'new', waitAdmit: true, admittedUid: 'new' }));
+  await assertFails(updateDoc(doc(me, 'invites/new@stc.test'), { pendingUid: 'new', waitAdmit: true, role: 'admin' }));
+  await assertFails(updateDoc(doc(stranger(), 'invites/new@stc.test'), { pendingUid: 'nobody', waitAdmit: true }));
+  await assertSucceeds(updateDoc(doc(me, 'invites/new@stc.test'), { pendingUid: 'new', pendingName: 'New', waitAdmit: true }));
+  // an instructor cannot admit; the senior (instructor invite) and the admin can
+  await assertFails(updateDoc(doc(as('ali'), 'invites/new@stc.test'), { admittedUid: 'new', waitAdmit: false }));
+  await assertFails(updateDoc(doc(as('seniorE'), 'invites/boss@stc.test'), { admittedUid: 'x', waitAdmit: false }));
+  await assertSucceeds(updateDoc(doc(as('seniorE'), 'invites/new@stc.test'), { admittedUid: 'new', waitAdmit: false }));
+  await assertSucceeds(updateDoc(doc(as('admin'), 'invites/new@stc.test'), { admittedUid: 'new', waitAdmit: false }));
+  // another account with the same email (other uid) is still refused
+  const other = env.authenticatedContext('new2', { email: 'new@stc.test', email_verified: false }).firestore();
+  await assertFails(joinAs(other, 'new2'));
+  await assertFails(setDoc(doc(me, 'users/new'), { email: 'new@stc.test', role: 'senior', sectionId: 'electrical', instructorId: 'ali' }));
+  const b = writeBatch(me);
+  b.set(doc(me, 'users/new'), { email: 'new@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: 'ali' });
+  b.update(doc(me, 'invites/new@stc.test'), { pendingUid: 'new', waitAdmit: false });
+  await assertSucceeds(b.commit());
+  // once joined, the invite is no longer theirs to change
+  await assertFails(updateDoc(doc(me, 'invites/new@stc.test'), { pendingUid: 'new', waitAdmit: true }));
+});
+
 test('someone who has not joined sees only the bootstrap flag and their own invite', async () => {
   const s = stranger();
   await assertSucceeds(getDoc(doc(s, 'meta/bootstrap')));
