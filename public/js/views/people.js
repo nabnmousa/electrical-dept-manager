@@ -13,7 +13,11 @@ export async function renderPeople(main) {
   const visibleUsers = users.filter((u) => admin || u.sectionId === mySec).sort(byName);
   const waiting = visibleInvites.filter((v) => isWaiting(v) && !usersByEmail[v.id]);
   S.waitAdmit = waiting.length;
-  const insts = S.instructors.filter((i) => admin || i.sectionId === mySec || i.timetableSectionId === mySec || teachesInSection(i.id, mySec));
+  // A senior manages their own section's instructors (and unassigned names teaching in their courses);
+  // common instructors (of other sections, teaching in this section) are listed view only.
+  const insts = S.instructors.filter((i) => admin || i.sectionId === mySec || teachesInSection(i.id, mySec))
+    .map((i) => ({ i, own: admin || ownInstructor(i) }))
+    .sort((a, b) => (b.own - a.own) || byName(a.i, b.i));
 
   mount(main,
     h('div', { class: 'page-head' }, h('h2', null, 'People'),
@@ -32,10 +36,17 @@ export async function renderPeople(main) {
     h('p', { class: 'small muted' }, 'Add phone numbers so everyone can message instructors on WhatsApp from the live board. A new instructor can then be given periods from a course page (tap a timetable cell).'),
     h('div', { class: 'scroll' }, h('table', { class: 'plain' },
       h('thead', null, h('tr', null, h('th', null, 'Name'), h('th', null, 'Section'), h('th', null, 'Phone'), h('th', null, 'Account'), h('th'))),
-      h('tbody', null, insts.map((i) => {
+      h('tbody', null, insts.map(({ i, own }) => {
         const joinedUser = users.find((u) => u.instructorId === i.id);
         const inv = invites.find((v) => v.instructorId === i.id);
         const acct = joinedUser || inv;
+        if (!own) {
+          return h('tr', { class: 'dim' },
+            h('td', null, i.name, h('span', { class: 'badge idle small' }, 'common')),
+            h('td', null, sectionName(i.sectionId)),
+            h('td', null, i.phone ? h('a', { href: waLink(i.phone), target: '_blank', rel: 'noopener' }, i.phone) : h('span', { class: 'muted' }, '—')),
+            h('td', { class: 'small muted' }, 'view only'), h('td'));
+        }
         return h('tr', null,
           h('td', null, i.name, i.placeholder ? h('span', { class: 'badge warn small' }, 'vacant') : null),
           h('td', null, sectionName(i.sectionId)),
@@ -85,6 +96,9 @@ function admitButton(v) {
   });
   return b;
 }
+
+// A senior's own instructor: a timetable name of their section. Unassigned names wait for the admin to set their section.
+const ownInstructor = (i) => isAdmin() || (!!i && !!i.sectionId && i.sectionId === S.me.sectionId);
 
 function teachesInSection(instructorId, sectionId) {
   return S.courses.some((c) => c.sectionId === sectionId && (c.instructorIds || []).includes(instructorId));
@@ -142,7 +156,7 @@ function sectionSelect(value) {
 // Select of timetable names, with "+ New name…" that reveals a text box.
 function instructorSelect(value) {
   const sel = h('select', null, h('option', { value: '' }, '— does not teach —'),
-    S.instructors.map((i) => h('option', { value: i.id, selected: i.id === value }, i.name)),
+    S.instructors.filter((i) => ownInstructor(i) || i.id === value).map((i) => h('option', { value: i.id, selected: i.id === value }, i.name)),
     h('option', { value: '__new' }, '+ New name (not in the timetable)…'));
   const box = h('input', { placeholder: 'New instructor name', style: { display: 'none' } });
   sel.addEventListener('change', () => { box.style.display = sel.value === '__new' ? '' : 'none'; if (sel.value === '__new') box.focus(); });
@@ -193,7 +207,7 @@ export function inviteForm(pre) {
     }
     const data = { email: e, name: name.value.trim(), role: role.value, staffTitle, sectionId: sec.value, instructorId: ins.value, phone: phone.value.trim(), createdBy: S.user.uid, createdAt: db.now() };
     const ops = [{ op: 'set', path: `invites/${e}`, data }];
-    if (ins.value && phone.value.trim()) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
+    if (ins.value && phone.value.trim() && ownInstructor(instructor(ins.value))) ops.push({ op: 'update', path: `instructors/${ins.value}`, data: { phone: phone.value.trim() } });
     if (isAdmin() && leadsSection(role.value, sec.value)) ops.push({ op: 'update', path: `sections/${sec.value}`, data: { seniorEmail: e, seniorName: data.name } });
     await db.batch(ops);
     await loadCore();

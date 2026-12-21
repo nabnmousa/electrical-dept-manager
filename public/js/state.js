@@ -61,6 +61,32 @@ export function myCourses() {
   return S.courses.filter((c) => canSee(c.code));
 }
 
+// A plain instructor (no senior, staff or admin role).
+export const isInstructorOnly = () => S.me?.role === 'instructor';
+// "My section": a senior's section, else the section of the timetable name I teach as.
+export function mySection() {
+  if (isSenior()) return S.me.sectionId || '';
+  return S.me?.sectionId || instructor(myInstructorId())?.sectionId || '';
+}
+// Common courses of a section: courses of OTHER sections in which this section's own instructors teach.
+export function commonCourses(sec) {
+  if (!sec) return [];
+  return S.courses.filter((c) => (c.sectionId || '') !== sec && (c.instructorIds || []).some((id) => instructor(id)?.sectionId === sec));
+}
+export const isCommon = (code, sec = mySection()) => commonCourses(sec).some((c) => c.code === code);
+// Courses I may open. Admin and staff: all. Seniors: their section's courses, plus the common ones read only
+// (and any they teach). Instructors: only the courses they teach.
+export function visibleCourses() {
+  if (seesAll()) return S.courses;
+  if (isSenior()) {
+    const sec = S.me.sectionId || '';
+    const common = new Set(commonCourses(sec).map((c) => c.code));
+    return S.courses.filter((c) => (c.sectionId || '') === sec || common.has(c.code) || teaches(c.code));
+  }
+  return S.courses.filter((c) => teaches(c.code));
+}
+export const mayOpen = (code) => visibleCourses().some((c) => c.code === code);
+
 export function instructorIdsOf(slots) {
   return [...new Set((slots || []).map((s) => s.instructorId).filter(Boolean))].sort();
 }

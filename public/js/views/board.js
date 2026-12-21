@@ -1,6 +1,6 @@
 import * as db from '../db.js';
 import { h, mount, beirut, waLink, fmtDate, toMin, isGroupLink } from '../util.js';
-import { S, liveStatus, instructorName, instructor, sectionName, canSee, slotsOn, period, instructorSection } from '../state.js';
+import { S, liveStatus, instructorName, instructor, sectionName, canSee, slotsOn, period, instructorSection, mySectionOnly, commonCourses } from '../state.js';
 
 const LABEL = {
   in: ['In session', 'ok'],
@@ -29,10 +29,16 @@ export async function renderBoard(main) {
   const draw = () => {
     const b = beirut();
     clock.textContent = `${fmtDate(b.date, { weekday: 'long', day: 'numeric', month: 'long' })} · ${b.hhmm}`;
-    const courses = S.courses.filter((c) => filter === 'all' || c.sectionId === filter);
-    const chips = h('div', { class: 'chips' },
-      [{ id: 'all', name: 'All' }, ...S.sections].map((s) =>
-        h('button', { class: `chip ${filter === s.id ? 'on' : ''}`, onclick: () => { filter = s.id; draw(); } }, s.name)));
+    // A senior sees only their section and its common courses (other sections' courses where their
+    // instructors teach); the Instructors tab shows their own instructors and the common ones.
+    const only = mySectionOnly();
+    if (only) filter = only;
+    const common = only ? commonCourses(only) : [];
+    const courses = [...S.courses.filter((c) => filter === 'all' || c.sectionId === filter), ...common];
+    const chips = only ? h('div', { class: 'muted small' }, `${sectionName(only)}${common.length ? ' and its common courses' : ''}`)
+      : h('div', { class: 'chips' },
+        [{ id: 'all', name: 'All' }, ...S.sections].map((s) =>
+          h('button', { class: `chip ${filter === s.id ? 'on' : ''}`, onclick: () => { filter = s.id; draw(); } }, s.name)));
     const tabs = h('div', { class: 'tabs' },
       h('button', { class: tab === 'courses' ? 'on' : '', onclick: () => { tab = 'courses'; draw(); } }, 'Courses'),
       h('button', { class: tab === 'instructors' ? 'on' : '', onclick: () => { tab = 'instructors'; draw(); } }, 'Instructors'));

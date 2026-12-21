@@ -147,6 +147,15 @@ test('seniors read and manage instructor invitations only', async () => {
   await assertFails(getDoc(doc(se, 'invites/boss@stc.test')));
   await assertSucceeds(setDoc(doc(se, 'invites/x@stc.test'), { email: 'x@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: '' }));
   await assertFails(setDoc(doc(se, 'invites/y@stc.test'), { email: 'y@stc.test', role: 'senior', sectionId: 'electrical', instructorId: '' }));
+  // Own section only: not another section, not another section's timetable name.
+  await assertSucceeds(setDoc(doc(se, 'invites/a2@stc.test'), { email: 'a2@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: 'ali' }));
+  await assertFails(setDoc(doc(se, 'invites/z@stc.test'), { email: 'z@stc.test', role: 'instructor', sectionId: 'mechanical-1', instructorId: '' }));
+  await assertFails(setDoc(doc(se, 'invites/o@stc.test'), { email: 'o@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: 'omar' }));
+  // A new name of their section, created in the same batch as the invitation.
+  const b = writeBatch(se);
+  b.set(doc(se, 'instructors/new-teacher'), { name: 'New teacher', sectionId: 'electrical', phone: '' });
+  b.set(doc(se, 'invites/nt@stc.test'), { email: 'nt@stc.test', role: 'instructor', sectionId: 'electrical', instructorId: 'new-teacher' });
+  await assertSucceeds(b.commit());
   await assertFails(deleteDoc(doc(se, 'invites/boss@stc.test')));
   await assertSucceeds(getDocs(query(collection(as('admin'), 'invites'), where('role', '==', 'admin'))));
   await assertFails(getDocs(collection(as('ali'), 'invites')));
@@ -166,7 +175,9 @@ test('seniors edit their own section’s courses only, and cannot move them', as
 
 test('instructor names: seniors change phone numbers only (no moving someone into their section)', async () => {
   const se = as('seniorE');
-  await assertSucceeds(updateDoc(doc(se, 'instructors/omar'), { phone: '03 5' }));
+  // Common instructors (another section) are view only for a senior.
+  await assertSucceeds(updateDoc(doc(se, 'instructors/ali'), { phone: '03 5' }));
+  await assertFails(updateDoc(doc(se, 'instructors/omar'), { phone: '03 5' }));
   await assertFails(updateDoc(doc(se, 'instructors/omar'), { sectionId: 'electrical' }));
   await assertFails(updateDoc(doc(se, 'instructors/omar'), { name: 'Someone else' }));
   await assertSucceeds(setDoc(doc(se, 'instructors/new-name'), { name: 'New name', sectionId: 'electrical' }));

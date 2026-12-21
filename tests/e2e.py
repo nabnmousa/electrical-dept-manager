@@ -1,7 +1,7 @@
 """End-to-end click-through of the STC app against the in-memory database.
 Run: python3 tests/e2e.py [/path/to/STC_Timetable.xlsx]  (serves the repo on :8765)
 Without a file it builds a fake timetable with tests/make_timetable.py (the real one is not in the repo)."""
-import http.server, threading, functools, sys, os
+import http.server, threading, functools, sys, os, json
 import openpyxl
 from playwright.sync_api import sync_playwright
 
@@ -349,8 +349,31 @@ with sync_playwright() as p:
     tid = {r['name']: r['id'] for r in pg.evaluate("[...window.__store.entries()].filter(([k])=>k.startsWith('trainees/')).map(([k,v])=>({id:k.split('/')[1],name:v.name}))")}
     assert att['daily'][tid['Rami Khoury']] == 'U' and att['daily'][tid['Maya Darwish']] == 'S' and att['daily'][tid['Ali Haidar']] == 'P', att['daily']
     assert att['periods']['2'][tid['Hadi Saleh']] == 'U', att.get('periods')
+    # A plain instructor sees only My sessions, their courses and Profile.
+    nav = [x[1:].strip() for x in pg.locator('nav a').all_inner_texts()]
+    assert nav == ['My sessions', 'Courses', 'Profile'], nav
+    pg.click('nav >> text=Courses')
+    pg.wait_for_selector('h2:text("My courses")')
+    mine = sorted(pg.locator('.card.course .code').all_inner_texts())
+    taught = pg.evaluate("""(() => { const all = [...window.__store.entries()];
+      const me = all.find(([k, u]) => k.startsWith('users/') && u.email === 'issa@stc.test')[1].instructorId;
+      return all.filter(([k, c]) => k.startsWith('courses/') && (c.instructorIds || []).includes(me)).map(([, c]) => c.code).sort(); })()""")
+    assert 'EE' in mine and mine == taught, (mine, taught)
+    other = pg.evaluate("[...window.__store.entries()].filter(([k])=>k.startsWith('courses/')).map(([,c])=>c.code).find(c=>!%s.includes(c))" % json.dumps(mine))
+    pg.goto(f'http://127.0.0.1:8765/tests/harness.html#/course/{other}')
+    pg.wait_for_selector(f'text=You do not teach {other}')
+    pg.goto('http://127.0.0.1:8765/tests/harness.html#/board')
+    pg.wait_for_selector('h2:text("My sessions")')  # no live board: My sessions is the home page
+    signout()
+
+    step('senior edits attendance next day & runs reports')
+    pg.click('text=I already have an account') if pg.locator('text=I already have an account').count() else None
+    pg.fill('input[type=email]', 'senior@stc.test'); pg.fill('input[type=password]', 'secret123')
+    pg.click('button:has-text("Sign in")')
+    pg.wait_for_selector('nav >> text=Reports')
     pg.click('nav >> text=Live board')
     pg.wait_for_selector('.card.course')
+    assert pg.locator('.chips').count() == 0, 'a senior sees only their section (and its common courses) on the board'
     ee = pg.locator('.card.course', has_text='Electronics').first
     assert 'In session' in ee.inner_text(), ee.inner_text()
     assert ee.locator('a:has-text("Course group")').get_attribute('href') == 'https://chat.whatsapp.com/AbCdEf123'
@@ -359,13 +382,6 @@ with sync_playwright() as p:
     strip = pg.locator('.item', has_text='Issa').locator('.pstrip').inner_text()
     assert 'P2 EE' in strip and '✓' in strip, strip
     assert pg.locator('.item', has_text='Issa').locator('a.wa').get_attribute('href').startswith('https://wa.me/9613111222')
-    signout()
-
-    step('senior edits attendance next day & runs reports')
-    pg.click('text=I already have an account') if pg.locator('text=I already have an account').count() else None
-    pg.fill('input[type=email]', 'senior@stc.test'); pg.fill('input[type=password]', 'secret123')
-    pg.click('button:has-text("Sign in")')
-    pg.wait_for_selector('nav >> text=Reports')
     pg.goto('http://127.0.0.1:8765/tests/harness.html#/attendance/EE/2026-12-14')
     pg.wait_for_selector('text=Edit history')
     pg.locator('table.att tr', has_text='Rami Khoury').locator('td').nth(2).locator('button').click()  # U -> P
@@ -396,9 +412,20 @@ with sync_playwright() as p:
     step('senior: courses, schedules and board limited to the section')
     pg.click('nav >> text=Courses')
     pg.wait_for_selector('h3:text-is("Electrical")')
-    assert pg.locator('section h3').all_inner_texts() == ['Electrical'], pg.locator('section h3').all_inner_texts()
-    pg.goto('http://127.0.0.1:8765/tests/harness.html#/course/AM')
-    pg.wait_for_selector('text=belongs to Mechanical 1')
+    assert pg.locator('section h3').all_inner_texts() == ['Electrical', 'Common courses'], pg.locator('section h3').all_inner_texts()
+    # Common courses: other sections' courses where Electrical's own instructors teach, view only.
+    common_codes = pg.evaluate("""(() => { const all = [...window.__store.entries()];
+      const own = new Set(all.filter(([k, i]) => k.startsWith('instructors/') && i.sectionId === 'electrical').map(([k]) => k.split('/')[1]));
+      return all.filter(([k, c]) => k.startsWith('courses/') && c.sectionId !== 'electrical' && (c.instructorIds || []).some((id) => own.has(id))).map(([, c]) => c.code).sort(); })()""")
+    shown = sorted(pg.locator('section', has_text='Common courses').locator('.card.course .code').all_inner_texts())
+    assert shown == common_codes and common_codes, (shown, common_codes)
+    assert pg.locator('section', has_text='Common courses').locator('.badge:text-is("View only")').count() == len(common_codes)
+    pg.goto(f'http://127.0.0.1:8765/tests/harness.html#/course/{common_codes[0]}')
+    pg.wait_for_selector('text=common course · view only')
+    assert pg.locator('button:has-text("Edit course")').count() == 0 and pg.locator('h3:text-is("Trainees")').count() == 0
+    stranger = pg.evaluate("[...window.__store.entries()].filter(([k,c])=>k.startsWith('courses/')&&c.sectionId!=='electrical').map(([,c])=>c.code).find(c=>!%s.includes(c))" % json.dumps(common_codes))
+    pg.goto(f'http://127.0.0.1:8765/tests/harness.html#/course/{stranger}')
+    pg.wait_for_selector('text=which is not your section')
     pg.click('nav >> text=Schedules')
     pg.wait_for_selector('h2:text("Schedules")')
     assert pg.locator('.chips').count() == 0
