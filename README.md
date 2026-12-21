@@ -19,9 +19,9 @@ There's no server and nothing to build. Firebase, SheetJS and ExcelJS (Excel fil
 
 | Who | What they do |
 |---|---|
-| **Admin** | **Admin page:** create the 7 sections, import the STC timetable (.xlsx), assign a senior instructor to each section, and set the date instructor attendance counts from. |
-| **Senior instructor** | **People page:** invite instructors and add their WhatsApp numbers.<br>**Course page:** import trainees from Excel, paste the course's WhatsApp group link, and edit the weekly timetable.<br>Edit any attendance at any time; every edit is kept in *Edit history*.<br>**Reports:** monthly and annual trainee attendance, instructor attendance, section summary, all downloadable as Excel. |
-| **Senior instructor (daily)** | **Daily report:** every period counts as completed; mark the ones an instructor missed as S or U, with the replacement and a remark. Check today's absent trainees and set yesterday's absences to S or U. Then **Download Excel** or **Send report** (one file with the Staff DSR and Trainees DSR sheets). A senior who also teaches is linked to their timetable name and uses *My sessions* like any instructor. |
+| **Admin** | **Admin page:** create the 7 sections, import the STC timetable (.xlsx), assign a senior instructor to each section, set the date instructor attendance counts from, the daily report's email, and the AI assistant's model and App Check.<br>**Profile:** up to 4 administrators. An administrator can also lead a section and hold a title (e.g. Principal).<br>**People:** invite anyone, and delete an account (or only one of its roles) after a warning. |
+| **Senior instructor** | **People page:** invite instructors and add their WhatsApp numbers.<br>**Course page:** import trainees from Excel and paste the course's WhatsApp group link.<br>**Schedules:** edit the weekly timetable (tap a cell).<br>A senior sees only their own section's courses, schedules, reports and daily report.<br>Edit any attendance at any time; every edit is kept in *Edit history*.<br>**Reports:** monthly and annual trainee attendance, instructor attendance, section summary, all downloadable as Excel. |
+| **Senior instructor (daily)** | **Daily report:** every period counts as completed; mark the ones an instructor missed as S or U, with the replacement and a remark. Check today's absent trainees and set yesterday's absences to S or U. Set the day's situation: **Normal**, **Riot** (every absence counts as authorized) or **OFF** (the day is not counted). Then **Download Excel** or **Send report** (one file with the Staff DSR and Trainees DSR sheets). A senior who also teaches is linked to their timetable name and uses *My sessions* like any instructor. |
 | **Assistant (AI)** | Admin, seniors and staff can ask questions in plain words: attendance statistics, who has the most absences, who is free to replace an absent instructor, which rooms are free, a short report for the principal. Tables can be downloaded to Excel. It uses Google Gemini's free tier; names are replaced by codes before anything is sent. The admin switches it on once in the Firebase console (Admin page → AI assistant explains how). |
 | **Administrative staff** | Principal, admin officer, registrar, student counselor, secretary or clerk, invited by the admin. They see the live board, schedules, every section's daily report and the reports, without changing anything. |
 | **Instructor** | **My sessions:** press **Start session** at the start of each period. This records the instructor's own attendance and shows "In session" on the live board.<br>**Attendance:** every trainee starts as P; tap the ones who are S or U and save. The *Day* column is the daily attendance. A period column changes the status for that period only. Instructors can edit from 10 minutes before their period until the end of the day. |
@@ -45,11 +45,15 @@ public/                 the website
   index.html, css/, js/ app code (plain JavaScript modules, no build step)
   js/config.js          Firebase project settings, sections, timing rules
   js/timetable.js       reads the STC timetable workbook
+  js/views/             one file per screen
+tests/                  automated click-through test (see CLAUDE.md)
 firestore.rules         database security rules
 .github/workflows/      automatic deploy to GitHub Pages
 ```
 
 ## Next phase
-- Subject curriculum and hours.
-- Activities and exams with weights.
-- Marks out of 20, and the cumulative evaluation summary.
+- A **Forms** tab, for forms submitted to other staff members.
+- Then subject progress tracking against the syllabi.
+- Later (postponed): grading, with subject hours, activities and exams with weights, and marks out of 20.
+
+CLAUDE.md holds the full technical guide and every decision made so far.
