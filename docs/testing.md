@@ -1,0 +1,7 @@
+# Testing details
+
+The commands are in `CLAUDE.md`.
+
+`tests/e2e.py` serves the repository, opens `tests/harness.html` (an import map replaces `js/db.js` with the in-memory `tests/db-memory.js`), freezes the clock at Monday 14 Dec 2026 08:45 Beirut, and walks through these flows: admin bootstrap, timetable import, invites, adding an instructor, a staff (principal) invite, schedules and their Excel files, the join link, senior trainee import, instructor check-in and attendance, the board's instructor periods, senior edits and history, every report, the Daily report and its Excel file (checked with openpyxl), the AI assistant with a fake Gemini (`askAI` in `db-memory.js`; checks that no name is ever sent and that answers are decoded), the principal's read-only access, and the mobile layout (no wider than 390 px). Run it after any UI change. The in-memory database does **not** enforce `firestore.rules`: after a rule change run `npm run test:rules` and `npm run test:emulator` too.
+
+`?emulator` (localhost only) makes `js/db.js` use the emulators and count document reads in `window.__reads` the way Firestore bills them. `tests/emulator.e2e.mjs` seeds a centre the size of STC (15 courses, 420 weekly periods, 300 trainees, attendance since Sept 2025), signs in as admin, senior, instructor and principal, opens each page and prints its reads; it fails on any page error or denied read. The Firebase SDK is served from `node_modules/firebase` (same version as the CDN).
