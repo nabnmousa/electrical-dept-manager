@@ -46,7 +46,8 @@ public/                 the website
   js/config.js          Firebase project settings, sections, timing rules
   js/timetable.js       reads the STC timetable workbook
   js/views/             one file per screen
-tests/                  automated click-through test (see CLAUDE.md)
+tests/                  automated tests (see docs/testing.md)
+docs/                   roles, data model, decisions, testing, history
 firestore.rules         database security rules
 .github/workflows/      automatic deploy to GitHub Pages
 ```
@@ -56,4 +57,4 @@ firestore.rules         database security rules
 - Then subject progress tracking against the syllabi.
 - Later (postponed): grading, with subject hours, activities and exams with weights, and marks out of 20.
 
-CLAUDE.md holds the full technical guide and every decision made so far.
+CLAUDE.md is the short technical guide. The details and every decision made so far are in `docs/`.
